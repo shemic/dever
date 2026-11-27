@@ -1,0 +1,11 @@
+rule loadedName(value: Related<data.category.Category?>) (name: Text?)
+value {
+  Loaded(category) => app.categoryName(category)
+  Unloaded => fail(Error.CategoryNotLoaded)
+}
+
+rule categoryName(value: data.category.Category?) (name: Text?)
+value {
+  null => null
+  other => value.name
+}

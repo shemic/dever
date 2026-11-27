@@ -1,0 +1,138 @@
+type DateTimeResult {
+  Read(value: DateTime)
+  error Failed(message: Text)
+}
+
+rule dateTimeValue(result: DateTimeResult) (value: DateTime)
+result {
+  Read(value) => value
+  Failed(message) => fail(DateTimeResult.Failed(message))
+}
+
+type DateResult {
+  Read(value: Date)
+  error Failed(message: Text)
+}
+
+rule dateValue(result: DateResult) (value: Date)
+result {
+  Read(value) => value
+  Failed(message) => fail(DateResult.Failed(message))
+}
+
+type TimeResult {
+  Read(value: Time)
+  error Failed(message: Text)
+}
+
+rule timeValue(result: TimeResult) (value: Time)
+result {
+  Read(value) => value
+  Failed(message) => fail(TimeResult.Failed(message))
+}
+
+type DurationResult {
+  Read(value: Duration)
+  error Failed(message: Text)
+}
+
+rule durationValue(result: DurationResult) (value: Duration)
+result {
+  Read(value) => value
+  Failed(message) => fail(DurationResult.Failed(message))
+}
+
+type TextResult {
+  Read(value: Text)
+  error Failed(message: Text)
+}
+
+rule textValue(result: TextResult) (value: Text)
+result {
+  Read(value) => value
+  Failed(message) => fail(TextResult.Failed(message))
+}
+
+parseDatetime(text: Text) (output: DateTime) {
+  output = dateTimeValue(dever.system.timeParseDatetime(text))
+}
+
+formatDatetime(value: DateTime) (output: Text) {
+  output = textValue(dever.system.timeFormatDatetime(value))
+}
+
+parseDate(text: Text) (output: Date) {
+  output = dateValue(dever.system.timeParseDate(text))
+}
+
+formatDate(value: Date) (output: Text) {
+  output = dever.system.timeFormatDate(value)
+}
+
+parseTime(text: Text) (output: Time) {
+  output = timeValue(dever.system.timeParseTime(text))
+}
+
+formatTime(value: Time) (output: Text) {
+  output = dever.system.timeFormatTime(value)
+}
+
+duration(millis: Int) (output: Duration) {
+  output = dever.system.timeDuration(millis)
+}
+
+add(value: DateTime, duration: Duration) (output: DateTime) {
+  output = dateTimeValue(dever.system.timeAdd(value, duration))
+}
+
+subtract(value: DateTime, duration: Duration) (output: DateTime) {
+  output = dateTimeValue(dever.system.timeSubtract(value, duration))
+}
+
+difference(later: DateTime, earlier: DateTime) (output: Duration) {
+  output = durationValue(dever.system.timeDifference(later, earlier))
+}
+
+flow now() (output: DateTime) {
+  measured = dever.system.timeNow()
+  output = dateTimeValue(measured)
+}
+
+type ClockResult {
+  Read(value: Int)
+  error Failed(message: Text)
+}
+
+rule clockValue(result: ClockResult) (value: Int)
+result {
+  Read(value) => value
+  Failed(message) => fail(ClockResult.Failed(message))
+}
+
+flow unixMillis() (value: Int) {
+  measured = dever.system.timeUnixMillis()
+  value = clockValue(measured)
+}
+
+flow monotonicNanos() (value: Int) {
+  measured = dever.system.timeMonotonicNanos()
+  value = clockValue(measured)
+}
+
+type SleepResult {
+  Done
+  error Failed(message: Text)
+}
+
+rule slept(result: SleepResult) ()
+result {
+  Done => noop()
+  Failed(message) => fail(SleepResult.Failed(message))
+}
+
+noop() () {}
+
+flow sleep(millis: Int) () {
+  measured = dever.system.timeSleep(millis)
+  slept(measured)
+}

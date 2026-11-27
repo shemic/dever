@@ -1,0 +1,22 @@
+type Payload { name: Text, amount: Int }
+
+submit(input: Payload, key: Text) (id: Id) {
+  id = dever.job.enqueue(job.publish, input, key)
+}
+
+submitOne(input: Payload) (id: Id) {
+  id = submit(input, input.name)
+}
+
+submitAll(inputs: List<Payload>) (ids: List<Id>) {
+  ids = each(submitOne, inputs)
+}
+
+apply(input: Payload) () {
+  amount = input.amount * 3 + 7
+  saved = model.create({ name = input.name, amount = amount })
+  reject(saved.amount < 0)
+}
+
+reject(failed: true) () { fail(dever.api.Error.Conflict) }
+reject(failed: false) () {}

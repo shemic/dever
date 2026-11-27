@@ -1,0 +1,13 @@
+**/*
+!package.json
+!README.md
+!language-configuration.json
+!syntaxes/**
+!extension.cjs
+!graph.cjs
+!workflow.cjs
+!inspection.cjs
+!navigation.cjs
+!reading.cjs
+!hover.cjs
+!dist/**

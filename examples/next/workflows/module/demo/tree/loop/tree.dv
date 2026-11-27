@@ -1,0 +1,14 @@
+loop names(nodes: List<Node>, root: Int) (names: List<Text>)
+node in walk(app.start(nodes, root), app.nextNode) {
+  list node.name
+}
+
+loop indexNodes(nodes: List<Node>) (indexed: Map<Int, Node>)
+node in nodes {
+  index node.id
+}
+
+loop enqueueChildren(children: List<Int>, cursor: Cursor) (next: Cursor)
+child in children {
+  fold(queue = cursor, app.enqueueChild(child, queue))
+}

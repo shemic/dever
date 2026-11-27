@@ -1,0 +1,156 @@
+readJson(text: Text) (value: Json) {
+  value = dever.json.fromText(text)
+}
+
+writeJson(value: Json) (text: Text) {
+  text = dever.json.toText(value)
+}
+
+readDocument(text: Text) (document: dever.json.value.Document) {
+  document = dever.json.parse(text)
+}
+
+writeDocument(document: dever.json.value.Document) (text: Text) {
+  text = dever.json.stringify(document)
+}
+
+captureJson(text: Text) (value: dever.json.JsonResult) {
+  value = result(dever.json.fromText(text))
+}
+
+captureDocument(text: Text) (value: dever.json.value.ParseResult) {
+  value = result(dever.json.parse(text))
+}
+
+captureWrite(document: dever.json.value.Document) (value: dever.json.value.WriteResult) {
+  value = result(dever.json.stringify(document))
+}
+
+fieldJson(value: Json, name: Text) (child: Json?) {
+  child = dever.json.propertyValue(value, name)
+}
+
+kindJson(value: Json) (kind: dever.json.Kind) {
+  kind = dever.json.kind(value)
+}
+
+elementJson(value: Json, index: Int) (child: Json?) {
+  child = dever.json.elementValue(value, index)
+}
+
+changeJson(value: Json, name: Text, child: Json) (out: Json) {
+  out = dever.json.setProperty(value, name, child)
+}
+
+buildJson(name: Text, number: Int) (out: Json) {
+  out = dever.json.object({
+    "name" = dever.json.string(name)
+    "values" = dever.json.array([dever.json.integer(number), dever.json.boolean(true), dever.json.nullValue()])
+  })
+}
+
+textJson(value: Json) (text: Text) {
+  text = dever.json.asText(value)
+}
+
+intJson(value: Json) (number: Int) {
+  number = dever.json.asInteger(value)
+}
+
+documentProperty(document: dever.json.value.Document, id: Int, name: Text) (child: Int?) {
+  child = dever.json.property(document, id, name)
+}
+
+documentElement(document: dever.json.value.Document, id: Int, index: Int) (child: Int?) {
+  child = dever.json.element(document, id, index)
+}
+
+documentNode(document: dever.json.value.Document, id: Int) (child: dever.json.value.Value?) {
+  child = dever.json.node(document, id)
+}
+
+makeDocument() (document: dever.json.value.Document) {
+  document = dever.json.value.Document {
+    root = 1
+    nodes = [dever.json.value.Value.Number("1e+9999"), dever.json.value.Value.Array([0])]
+  }
+}
+
+type Payload {
+  label: Text
+  values: List<Int>
+  price: Decimal >= 0
+  note: Text?
+}
+
+encodePayload(payload: Payload) (text: Text) {
+  text = dever.json.toText(dever.json.encode(payload))
+}
+
+encodeFloating(values: List<Float?>) (out: dever.json.JsonResult) {
+  out = result(dever.json.encode(values))
+}
+
+encodeOptional(value: Text?) (out: Text) {
+  out = dever.json.toText(dever.json.encode(value))
+}
+
+decodePayload(value: Json) (payload: Payload) {
+  payload = dever.json.decode(value)
+}
+
+type PayloadResult {
+  Read(payload: Payload)
+  error Failed(reason: dever.json.JsonResult)
+}
+
+capturePayload(value: Json) (out: PayloadResult) {
+  out = result(dever.json.decode(value))
+}
+
+capturePayloadText(text: Text) (out: PayloadResult) {
+  out = result(dever.json.decode(dever.json.fromText(text)))
+}
+
+decodeOptional(value: Json) (text: Text?) {
+  text = dever.json.decode(value)
+}
+
+type State { Draft, Published }
+decodeState(value: Json) (state: State) {
+  state = dever.json.decode(value)
+}
+
+flow decodeInFlow(value: Json) (payload: Payload)
+| step | kind | do |
+| payload | calc | dever.json.decode(value) |
+
+type Fragment {
+  label: Text
+  value: Json
+  optional: List<Json?>
+}
+
+encodeFragment(value: Fragment) (out: Text) {
+  out = dever.json.toText(dever.json.encode(value))
+}
+
+decodeFragment(value: Json) (out: Fragment) {
+  out = dever.json.decode(value)
+}
+
+encodeFragments(values: List<Fragment?>) (out: dever.json.JsonResult) {
+  out = result(dever.json.encode(values))
+}
+
+encodeNumbers(values: List<Int>) (out: dever.json.JsonResult) {
+  out = result(dever.json.encode(values))
+}
+
+wireFragment(value: Fragment) (out: Fragment) { out = value }
+wireJson(value: Json) (out: Json) { out = value }
+wireBundle(value: Fragment) (status: Int, out: Fragment) { status = 1
+out = value }
+cmd fragment = app.wireFragment
+cmd raw = app.wireJson
+cmd bundle = app.wireBundle

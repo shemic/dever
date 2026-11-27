@@ -1,0 +1,284 @@
+// 独立 database/sql 队列参考；事务和取消交给驱动，信号后等待在途事务完成。
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	_ "github.com/mattn/go-sqlite3"
+	"io"
+	"math"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const target = "benchmark.queue.publish"
+const schema = "Payload{name:Text,amount:Int}"
+
+type Payload struct {
+	Name   string "json:\"name\""
+	Amount int64  "json:\"amount\""
+}
+type Submit struct {
+	Input Payload "json:\"input\""
+	Key   string  "json:\"key\""
+}
+type Batch struct {
+	Inputs []Payload "json:\"inputs\""
+}
+type Claim struct {
+	ID, Payload, Token string
+	Attempt            int64
+}
+
+func identifier() (string, error) {
+	var value [16]byte
+	_, err := rand.Read(value[:])
+	return hex.EncodeToString(value[:]), err
+}
+
+func decode(raw string, out any) error {
+	decoder := json.NewDecoder(bytes.NewBufferString(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("trailing JSON: %v", err)
+	}
+	return nil
+}
+
+func submit(db *sql.DB, inputs []Submit) ([]string, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	insert, err := tx.Prepare("INSERT INTO _dever_job(id,target,payload,schema,execution,execution_tenant,task_key,state,retries,timeout_ms,available_at,created_at) VALUES (?,?,?,?,'{\"kind\":\"System\",\"tenant\":null}',0,?,'pending',2,1000,?,?) ON CONFLICT(execution_tenant,target,task_key) WHERE state IN ('pending','running') DO NOTHING")
+	if err != nil {
+		return nil, err
+	}
+	defer insert.Close()
+	find, err := tx.Prepare("SELECT id FROM _dever_job WHERE execution_tenant=0 AND target=? AND task_key=? AND state IN ('pending','running')")
+	if err != nil {
+		return nil, err
+	}
+	defer find.Close()
+	ids := make([]string, 0, len(inputs))
+	for _, value := range inputs {
+		if len(value.Key) == 0 || len(value.Key) > 1024 {
+			return nil, errors.New("invalid key")
+		}
+		id, err := identifier()
+		if err != nil {
+			return nil, err
+		}
+		payload, err := json.Marshal(value.Input)
+		if err != nil {
+			return nil, err
+		}
+		clock := time.Now().UnixMilli()
+		result, err := insert.Exec(id, target, string(payload), schema, value.Key, clock, clock)
+		if err != nil {
+			return nil, err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if changed == 0 {
+			if err = find.QueryRow(target, value.Key).Scan(&id); err != nil {
+				return nil, err
+			}
+		}
+		ids = append(ids, id)
+	}
+	return ids, tx.Commit()
+}
+
+func claim(db *sql.DB) (*Claim, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	clock := time.Now().UnixMilli()
+	_, err = tx.Exec("UPDATE _dever_job SET state=CASE WHEN attempt>=retries THEN 'dead' ELSE 'pending' END,token=NULL,lease_until=NULL,error='lease expired' WHERE id IN (SELECT id FROM _dever_job WHERE state='running' AND lease_until<=? ORDER BY lease_until,id LIMIT 256)", clock)
+	if err != nil {
+		return nil, err
+	}
+	var value Claim
+	value.Token, err = identifier()
+	if err != nil {
+		return nil, err
+	}
+	err = tx.QueryRow("SELECT id,payload,attempt FROM _dever_job WHERE state='pending' AND available_at<=? AND attempt<retries ORDER BY available_at,id LIMIT 1", clock).Scan(&value.ID, &value.Payload, &value.Attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, tx.Commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	value.Attempt++
+	_, err = tx.Exec("UPDATE _dever_job SET state='running',attempt=?,token=?,lease_until=? WHERE id=?", value.Attempt, value.Token, clock+10000, value.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &value, tx.Commit()
+}
+
+func transition(ctx context.Context, tx *sql.Tx, value *Claim, state string, failure any) error {
+	clock := time.Now().UnixMilli()
+	result, err := tx.ExecContext(ctx, "UPDATE _dever_job SET state=?,available_at=?,error=?,token=NULL,lease_until=NULL WHERE id=? AND state='running' AND token=? AND lease_until>?", state, clock+1, failure, value.ID, value.Token, clock)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return errors.New("lease ownership lost")
+	}
+	return nil
+}
+
+func apply(db *sql.DB, value *Claim) (bool, error) {
+	var input Payload
+	if err := decode(value.Payload, &input); err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if input.Amount > math.MaxInt64/3 || input.Amount < math.MinInt64/3 {
+		return false, errors.New("amount overflow")
+	}
+	amount := input.Amount * 3
+	if amount > math.MaxInt64-7 {
+		return false, errors.New("amount overflow")
+	}
+	amount += 7
+	var id, created, stored int64
+	var name string
+	err = tx.QueryRowContext(ctx, "INSERT INTO benchmark_queue(created_at,name,amount) VALUES (?,?,?) RETURNING id,created_at,name,amount", time.Now().UnixMilli(), strings.TrimSpace(input.Name), amount).Scan(&id, &created, &name, &stored)
+	if err != nil {
+		return false, err
+	}
+	if stored < 0 {
+		return false, nil
+	}
+	if err = transition(ctx, tx, value, "completed", nil); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func work(db *sql.DB, value *Claim) error {
+	accepted, err := apply(db, value)
+	if err != nil {
+		return err
+	}
+	if accepted {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	state := "pending"
+	if value.Attempt >= 2 {
+		state = "dead"
+	}
+	if err = transition(context.Background(), tx, value, state, "handler failed"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func run() error {
+	db, err := sql.Open("sqlite3", "file:"+os.Args[1]+"?mode=rw&_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL&_busy_timeout=30000&_txlock=immediate")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(2)
+	if os.Args[2] == "worker" {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM)
+		defer signal.Stop(stop)
+		for {
+			select {
+			case <-stop:
+				return nil
+			default:
+			}
+			value, err := claim(db)
+			if err != nil {
+				return err
+			}
+			if value != nil {
+				if err = work(db, value); err != nil {
+					return err
+				}
+			} else {
+				select {
+				case <-stop:
+					return nil
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}
+	}
+	var inputs []Submit
+	switch os.Args[2] {
+	case "submitAll":
+		var batch Batch
+		if err = decode(os.Args[3], &batch); err != nil {
+			return err
+		}
+		if batch.Inputs == nil {
+			return errors.New("inputs required")
+		}
+		for _, input := range batch.Inputs {
+			inputs = append(inputs, Submit{Input: input, Key: input.Name})
+		}
+	case "submit":
+		var input Submit
+		if err = decode(os.Args[3], &input); err != nil {
+			return err
+		}
+		inputs = []Submit{input}
+	default:
+		return errors.New("unknown command")
+	}
+	ids, err := submit(db, inputs)
+	if err != nil {
+		return err
+	}
+	if os.Args[2] == "submit" {
+		return json.NewEncoder(os.Stdout).Encode(ids[0])
+	}
+	return json.NewEncoder(os.Stdout).Encode(ids)
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

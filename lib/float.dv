@@ -1,0 +1,11 @@
+fromInt(value: Int) (result: Float) {
+  result = dever.system.floatFromInt(value)
+}
+
+parse(value: Text) (result: Float?) {
+  result = dever.system.floatParse(value)
+}
+
+toText(value: Float) (result: Text) {
+  result = dever.system.floatToText(value)
+}

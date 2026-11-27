@@ -1,0 +1,3 @@
+post create = app.create
+
+post review = app.review

@@ -1,0 +1,12 @@
+use dever_runtime::{net, task, http::websocket::Message};
+task::run(true, 32, async |scope| {
+    let listener = net::listen("127.0.0.1", 0, scope).await.unwrap();
+    let port = listener.port().unwrap();
+    let active = listener.clone();
+    let server = scope.spawn(move |child| async move { @start@(&child, &active).await }).unwrap();
+    let message = @exchange@(scope, port).await.unwrap();
+    assert_eq!(message, Message::Text("hello".into()));
+    listener.close().unwrap();
+    server.await.unwrap().unwrap();
+    Ok::<_, ()>(())
+}).unwrap().unwrap();

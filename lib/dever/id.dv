@@ -1,0 +1,7 @@
+fromText(text: Text) (id: Id) {
+  id = dever.system.idFromText(text)
+}
+
+toText(id: Id) (text: Text) {
+  text = dever.system.idToText(id)
+}

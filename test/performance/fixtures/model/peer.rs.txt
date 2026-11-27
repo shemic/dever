@@ -1,0 +1,98 @@
+//! 独立同步 SQLite CMD 对端；不链接 Dever，不模拟其异步任务调度。
+use rusqlite::{Connection, OpenFlags, Row, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    error::Error,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    numbers: Vec<i64>,
+    title: String,
+}
+
+struct Article {
+    id: i64,
+    _created_at: i64,
+    _number: i64,
+    _title: String,
+    amount: i64,
+    _note: Option<String>,
+}
+
+fn article(row: &Row<'_>) -> rusqlite::Result<Article> {
+    Ok(Article {
+        id: row.get(0)?,
+        _created_at: row.get(1)?,
+        _number: row.get(2)?,
+        _title: row.get(3)?,
+        amount: row.get(4)?,
+        _note: row.get(5)?,
+    })
+}
+
+#[derive(Serialize)]
+struct Output {
+    checksum: i64,
+    count: i64,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args().collect();
+    if args[1] == "--sqlite-version" {
+        println!("{}", rusqlite::version());
+        return Ok(());
+    }
+    let mut input: Input = serde_json::from_str(&args[2])?;
+    input.title = input.title.trim().into();
+    if !(1..=120).contains(&input.title.chars().count()) {
+        return Err("title range".into());
+    }
+    let mut connection = Connection::open_with_flags(&args[1], OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.create_scalar_function(
+        "_dever_length",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8
+            | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC
+            | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            Ok(ctx
+                .get_raw(0)
+                .as_str()
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?
+                .chars()
+                .count() as i64)
+        },
+    )?;
+    connection.busy_timeout(Duration::from_secs(30))?;
+    connection.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;",
+    )?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    transaction
+        .prepare_cached("DELETE FROM benchmark_article WHERE number >= ?1")?
+        .execute([0])?;
+    let mut checksum = 0i64;
+    for number in input.numbers {
+        let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let created = transaction.prepare_cached("INSERT INTO benchmark_article (created_at,number,title,amount,note) VALUES (?1,?2,?3,?4,NULL) RETURNING id,created_at,number,title,amount,note")?
+            .query_row(params![now,number,input.title,number], article)?;
+        let found = transaction.prepare_cached("SELECT id,created_at,number,title,amount,note FROM benchmark_article WHERE id = ?1")?
+            .query_row([created.id], article)?;
+        let updated = transaction.prepare_cached("UPDATE benchmark_article SET amount = ?2 WHERE id = ?1 RETURNING id,created_at,number,title,amount,note")?
+            .query_row(params![found.id,found.amount.checked_add(1).ok_or("amount overflow")?], article)?;
+        checksum = checksum
+            .checked_add(updated.amount)
+            .ok_or("checksum overflow")?;
+    }
+    let count = transaction
+        .prepare_cached("SELECT COUNT(*) FROM benchmark_article")?
+        .query_row([], |row| row.get(0))?;
+    let encoded = serde_json::to_string(&Output { checksum, count })?;
+    transaction.commit()?;
+    println!("{encoded}");
+    Ok(())
+}

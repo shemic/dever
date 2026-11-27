@@ -1,0 +1,5 @@
+rule decision(approve: Bool) (status: data.request.Status)
+approve {
+  true => Approved
+  false => Rejected
+}

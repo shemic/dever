@@ -1,0 +1,7 @@
+flow page(page: Int, size: Int) (out: data.Page)
+| step | kind | do |
+| out | data | data.page(order = [number.asc, id.asc], page = page, size = size) |
+
+flow cursor(after: data.Article?, size: Int) (out: data.Cursor)
+| step | kind | do |
+| out | data | data.cursor(order = [number.asc, id.asc], after = after, size = size) |

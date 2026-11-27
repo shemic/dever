@@ -1,0 +1,10 @@
+type Item {
+  title: Text(1, 120)
+  category_id: data.category.id?
+  private supplier_cost: Decimal(12, 2)
+}
+
+sql titles(limit: Int >= 1 and <= 100) (rows: List<app.Title>) {
+  sqlite = "SELECT title FROM demo_catalog_item ORDER BY id LIMIT ?1"
+  postgres = "SELECT title FROM demo_catalog_item ORDER BY id LIMIT $1"
+}

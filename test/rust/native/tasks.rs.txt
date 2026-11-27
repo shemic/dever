@@ -1,0 +1,25 @@
+use dever_runtime::task::execute;
+execute(false, async {
+    assert_eq!(@chosen@(false, -1).await.unwrap(), 7);
+    assert!(@chosen@(true, -1).await.is_err());
+    assert_eq!(@eachDelay@(&[1, 0, 2]).await.unwrap(), vec![1, 0, 2]);
+    assert!(@eachDelay@(&[0, -1, 60000]).await.is_err());
+    assert_eq!(@accumulated@(&[1, 2, -1]).await.unwrap(), 3);
+    assert!(@accumulated@(&[1, -1, 60000]).await.is_err());
+    assert_eq!(@firstDelay@(&[1, -1]).await.unwrap(), Some(1));
+    assert_eq!(@firstDelay@(&[]).await.unwrap(), None);
+    assert!(@walkFrom@(-1).await.is_err());
+    assert_eq!(@walked@().await.unwrap(), vec![0, 1, 2]);
+    assert_eq!(@handled@().await.unwrap(), 1);
+    assert_eq!(@captured@(-1).await, -1);
+    assert_eq!(@captured@(0).await, 1);
+    assert_eq!(@borrowed@("雪abc").await.unwrap(), 8);
+}).unwrap();
+let before = dever_runtime::value::calendar::DateTime::now().unwrap();
+let actual = @timestamp@().unwrap();
+let after = dever_runtime::value::calendar::DateTime::now().unwrap();
+assert!(before <= actual && actual <= after);
+let error = std::panic::catch_unwind(|| execute(false, @faultAfterSleep@(i64::MAX))).unwrap_err();
+let info = error.downcast_ref::<&'static dever_runtime::value::FaultInfo>().unwrap();
+assert_eq!(info.source, @source_path@);
+assert_eq!(execute(false, @delay@(0)).unwrap().unwrap(), 0);

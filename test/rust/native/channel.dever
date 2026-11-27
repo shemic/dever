@@ -1,0 +1,48 @@
+type Mailbox { values: Channel<Text> }
+
+flow produce(channel: Channel<Text>, value: Text) ()
+| step | kind | do |
+| - | calc | send(channel, value) |
+| - | calc | close(channel) |
+
+flow main(value: Text) (out: Text?)
+| step | kind | do |
+| channel | calc | channel<Text>(1) |
+| mailbox | calc | Mailbox { values = channel } |
+| task | calc | run(produce(mailbox.values, value)) |
+| out | calc | receive(channel) |
+| - | calc | wait(task) |
+
+flow optional() (first: Int?, second: Int?, end: Int?)
+| step | kind | do |
+| channel | calc | channel<Int?>(2) |
+| - | calc | send(channel, null) |
+| - | calc | send(channel, 9) |
+| - | calc | close(channel) |
+| first | calc | receive(channel) |
+| second | calc | receive(channel) |
+| end | calc | receive(channel) |
+
+flow sendClosed() ()
+| step | kind | do |
+| channel | calc | channel<Int>(1) |
+| - | calc | close(channel) |
+| - | calc | send(channel, 1) |
+
+flow invalidCapacity(capacity: Int) ()
+| step | kind | do |
+| channel | calc | channel<Int>(capacity) |
+| - | calc | close(channel) |
+
+flow cancelledSender(channel: Channel<Int>) ()
+| step | kind | do |
+| - | calc | send(channel, 2) |
+
+flow cancel() (out: Int?)
+| step | kind | do |
+| channel | calc | channel<Int>(1) |
+| - | calc | send(channel, 1) |
+| task | calc | run(cancelledSender(channel)) |
+| - | calc | stop(task) |
+| - | calc | close(channel) |
+| out | calc | receive(channel) |

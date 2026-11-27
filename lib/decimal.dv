@@ -1,0 +1,15 @@
+round(value: Decimal, places: Int) (result: Decimal) {
+  result = dever.system.decimalRound(value, places)
+}
+
+parse(value: Text) (result: Decimal?) {
+  result = dever.system.decimalParse(value)
+}
+
+toText(value: Decimal) (result: Text) {
+  result = dever.system.decimalToText(value)
+}
+
+fromInt(value: Int) (result: Decimal) {
+  result = dever.system.decimalFromInt(value)
+}

@@ -1,0 +1,23 @@
+type Value {
+  Null
+  Boolean(value: Bool)
+  Number(raw: Text)
+  String(text: Text)
+  Array(children: List<Int>)
+  Object(members: Map<Text, Int>)
+}
+
+type Document {
+  root: Int
+  nodes: List<Value>
+}
+
+type ParseResult {
+  Parsed(document: Document)
+  error Failed(position: Int, message: Text)
+}
+
+type WriteResult {
+  Written(text: Text)
+  error Failed(node: Int, message: Text)
+}

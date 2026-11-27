@@ -1,0 +1,5 @@
+rule verdict(approve: Bool) (status: data.comment.Status)
+approve {
+  true => Approved
+  false => Rejected
+}

@@ -1,0 +1,118 @@
+use dever_runtime::Bytes;
+let text = String::from("中文 bytes");
+let pointer = text.as_ptr();
+let data = @encode@(text);
+assert_eq!(data.as_ptr(), pointer);
+assert_eq!(@decode@(&data).unwrap(), "中文 bytes");
+assert_eq!(@byteSize@(&data), 12);
+let part = @cut@(&data, 3, 6).unwrap();
+assert_eq!(part.as_ptr(), data[3..].as_ptr());
+assert_eq!(@decode@(&part).unwrap(), "文");
+for (start, end) in [(-1, 2), (0, -1), (3, 2), (0, 13), (i64::MAX, i64::MAX)] {
+    assert!(matches!(@captureCut@(&data, start, end), @BufferResult@::Failed(_)));
+}
+assert!(@cut@(&data, 12, 12).unwrap().is_empty());
+assert_eq!(@byteAt@(&data, 0), Some(228));
+for index in [-1, 12, i64::MAX] { assert_eq!(@byteAt@(&data, index), None); }
+let invalid = @buffer@(&[255, 128, 0]).unwrap();
+assert!(matches!(@captureDecode@(&invalid), @DecodeResult@::Failed(_)));
+assert!(matches!(@captureDecode@(&data), @DecodeResult@::Decoded(_)));
+for values in [&[-1][..], &[256][..], &[0, i64::MAX][..]] {
+    assert!(matches!(@captureBuffer@(values), @BufferResult@::Failed(_)));
+}
+assert!(@buffer@(&[]).unwrap().is_empty());
+let all = (0..=255).collect::<Vec<_>>();
+let bytes = @buffer@(&all).unwrap();
+let stats = @byteStats@(&bytes);
+assert_eq!((stats.f0, stats.f1, stats.f2), (32640, all.clone(), 256));
+assert_eq!(@validBytes@(&bytes), all);
+assert_eq!(@byteFiltered@(&bytes), (128..=255).collect::<Vec<_>>());
+assert_eq!(@byteFirst@(&bytes), Some(0));
+assert_eq!(@byteFirst@(&Bytes::new()), None);
+assert_eq!(@byteSum@(&Bytes::new()), 0);
+for length in [1, 4095, 4096, 4097, 65536] {
+    let data = Bytes::from(vec![255; length]);
+    assert_eq!(@byteSum@(&data), length as i64 * 255);
+}
+assert_eq!(@joinBytes@(part.clone(), &part).as_ref(), "文文".as_bytes());
+let text = String::from("handler 原内容移动");
+let pointer = text.as_ptr();
+assert_eq!(@throughHandler@(text).as_ptr(), pointer);
+let packet = @Packet@ { f0: data.clone(), f1: "原包".into() };
+let kept = @keepPacket@(packet).unwrap();
+assert_eq!(kept.f0.as_ptr(), data[1..].as_ptr());
+assert_eq!(kept.f1.f0.as_ptr(), data.as_ptr());
+let parts = @repeatedSlice@(&data).unwrap();
+for (index, part) in parts.iter().enumerate() { assert_eq!(part.as_ptr(), data[index..].as_ptr()); }
+
+@allocation_counter@
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let sum = @byteSum@(std::hint::black_box(&bytes));
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(sum, 32640);
+assert_eq!(after - before, 0);
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let part = @cut@(&data, 1, 4).unwrap();
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(part.as_ptr(), data[1..].as_ptr());
+assert_eq!(after - before, 0);
+
+let mut buffer = Vec::with_capacity(64);
+buffer.extend_from_slice(b"unique");
+let unique = Bytes::from(buffer);
+let pointer = unique.as_ptr();
+let suffix = Bytes::from_static(b" suffix");
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let joined = @joinBytes@(unique, &suffix);
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(joined.as_ref(), b"unique suffix");
+assert_eq!(joined.as_ptr(), pointer);
+assert_eq!(after - before, 1, "bytes promotes Vec storage once; payload remains at the same address");
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let joined = @joinBytes@(joined, &Bytes::new());
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(joined.as_ptr(), pointer);
+assert_eq!(after - before, 1, "bytes recreates its shared metadata while reusing the payload");
+let shared = joined.clone();
+let extended = @joinBytes@(joined, &suffix);
+assert_eq!(shared.as_ref(), b"unique suffix");
+assert_eq!(extended.as_ref(), b"unique suffix suffix");
+
+let seed = Bytes::from_static(b"seed");
+let chunks = vec![Bytes::from_static(b"-a"), Bytes::new(), Bytes::from_static(b"-b")];
+assert_eq!(@concatAll@(&chunks, seed.clone()).as_ref(), b"seed-a-b");
+assert_eq!(seed.as_ref(), b"seed");
+assert_eq!(@concatAll@(&[], seed.clone()), seed);
+let mut reserved = Vec::with_capacity(64);
+reserved.extend_from_slice(b"seed");
+let reserved = Bytes::from(reserved);
+let pointer = reserved.as_ptr();
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let folded = @concatAll@(&chunks, reserved);
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(folded.as_ref(), b"seed-a-b");
+assert_eq!(folded.as_ptr(), pointer);
+assert_eq!(after - before, 1, "freeze metadata is created once for the entire fold");
+for text in ["", "ASCII", "a好🙂"] {
+    assert_eq!(@fusedBytes@(text).as_ref(), text.as_bytes());
+    assert_eq!(@prefixedBytes@(text).as_ref(), format!("prefix:{text}").as_bytes());
+    let kept = @keepParts@(text);
+    assert_eq!(kept.f0.as_ref(), text.as_bytes());
+    assert_eq!(kept.f1, text.chars().count() as i64);
+}
+assert_eq!(@joinSeparated@("a-好-🙂").as_ref(), "a好🙂".as_bytes());
+assert_eq!(@joinMarked@("a好").as_ref(), "xax好".as_bytes());
+assert!(@joinChecked@("a!好").is_err());
+assert_eq!(@joinChecked@("a好").unwrap().as_ref(), "a好".as_bytes());
+let long = "好🙂".repeat(4096);
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let fused = @fusedBytes@(&long);
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(fused.as_ref(), long.as_bytes());
+assert!(after - before <= 2, "only the final payload and Bytes metadata may allocate");
+assert!(matches!(@guardedJoin@("好🙂", false), Err(Failure::@PartError@(@PartError@::WrongCount(2)))));
+let moved = @moveJoinedSource@(String::from("好🙂"));
+assert_eq!(moved.f0.as_ref(), "好🙂".as_bytes());
+assert_eq!(moved.f1, "好🙂");
+assert_eq!(@guardedJoin@("好🙂", true).unwrap().as_ref(), "好🙂".as_bytes());
+

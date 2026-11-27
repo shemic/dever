@@ -1,0 +1,145 @@
+type Kind { Null, Boolean, Number, String, Array, Object }
+
+isEmptyObject(value: Json) (out: Bool) {
+  out = dever.system.jsonIsEmptyObject(value)
+}
+
+document(value: Json) (out: dever.json.value.Document) {
+  out = parsedDocument(dever.system.jsonDocument(value))
+}
+
+kind(value: Json) (out: Kind) {
+  out = dever.system.jsonKind(value)
+}
+
+elementValue(value: Json, index: Int) (out: Json?) {
+  out = dever.system.jsonElementValue(value, index)
+}
+
+type JsonResult {
+  Parsed(value: Json)
+  error Failed(message: Text)
+}
+
+type TextResult {
+  Read(value: Text)
+  error Failed(message: Text)
+}
+
+type IntResult {
+  Read(value: Int)
+  error Failed(message: Text)
+}
+
+type PropertyResult {
+  Found(value: Json?)
+  error Failed(message: Text)
+}
+
+fromText(source: Text) (value: Json) {
+  value = parsed(dever.system.jsonFromText(source))
+}
+
+toText(value: Json) (source: Text) {
+  source = dever.system.jsonToText(value)
+}
+
+encode(value: JsonResult) (result: Json) {
+  result = parsed(value)
+}
+
+setProperty(value: Json, name: Text, child: Json) (result: Json) {
+  result = parsed(dever.system.jsonSetProperty(value, name, child))
+}
+
+propertyValue(value: Json, name: Text) (result: Json?) {
+  result = propertyResult(dever.system.jsonProperty(value, name))
+}
+
+asText(value: Json) (source: Text) {
+  source = textValue(dever.system.jsonAsText(value))
+}
+
+asInteger(value: Json) (number: Int) {
+  number = intValue(dever.system.jsonAsInteger(value))
+}
+
+object(fields: Map<Text, Json>) (value: Json) {
+  value = parsed(dever.system.jsonObject(fields))
+}
+
+array(values: List<Json>) (value: Json) {
+  value = parsed(dever.system.jsonArray(values))
+}
+
+string(source: Text) (value: Json) {
+  value = parsed(dever.system.jsonString(source))
+}
+
+integer(source: Int) (value: Json) {
+  value = parsed(dever.system.jsonInteger(source))
+}
+
+boolean(source: Bool) (value: Json) {
+  value = parsed(dever.system.jsonBoolean(source))
+}
+
+nullValue() (value: Json) {
+  value = dever.system.jsonNull()
+}
+
+parse(source: Text) (document: dever.json.value.Document) {
+  document = parsedDocument(dever.system.jsonParse(source))
+}
+
+stringify(document: dever.json.value.Document) (text: Text) {
+  text = written(dever.system.jsonStringify(document))
+}
+
+node(document: dever.json.value.Document, id: Int) (value: dever.json.value.Value?) {
+  value = get(document.nodes, id)
+}
+
+property(document: dever.json.value.Document, id: Int, name: Text) (value: Int?) {
+  value = dever.system.jsonDocumentProperty(document, id, name)
+}
+
+element(document: dever.json.value.Document, id: Int, index: Int) (value: Int?) {
+  value = dever.system.jsonElement(document, id, index)
+}
+
+rule parsed(value: JsonResult) (json: Json)
+value {
+  Parsed(json) => json
+  Failed(message) => fail(JsonResult.Failed(message))
+}
+
+rule propertyResult(value: PropertyResult) (json: Json?)
+value {
+  Found(json) => json
+  Failed(message) => fail(PropertyResult.Failed(message))
+}
+
+rule textValue(value: TextResult) (text: Text)
+value {
+  Read(text) => text
+  Failed(message) => fail(TextResult.Failed(message))
+}
+
+rule intValue(value: IntResult) (number: Int)
+value {
+  Read(number) => number
+  Failed(message) => fail(IntResult.Failed(message))
+}
+
+rule parsedDocument(value: dever.json.value.ParseResult) (document: dever.json.value.Document)
+value {
+  Parsed(document) => document
+  Failed(position, message) => fail(dever.json.value.ParseResult.Failed(position, message))
+}
+
+rule written(value: dever.json.value.WriteResult) (text: Text)
+value {
+  Written(text) => text
+  Failed(node, message) => fail(dever.json.value.WriteResult.Failed(node, message))
+}

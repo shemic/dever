@@ -1,0 +1,28 @@
+use serde_json::{Value,json};
+use std::io::{Read,Write};
+fn receive() -> Value {
+    let mut prefix=[0u8;4];std::io::stdin().read_exact(&mut prefix).unwrap();
+    let mut body=vec![0;u32::from_be_bytes(prefix) as usize];std::io::stdin().read_exact(&mut body).unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+fn send(value:Value){let bytes=serde_json::to_vec(&value).unwrap();let mut out=std::io::stdout().lock();out.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();out.write_all(&bytes).unwrap();out.flush().unwrap();}
+fn main(){
+    let mut hello=receive();let setting=hello.as_object_mut().unwrap().remove("setting").unwrap();hello["kind"]="ready".into();send(hello);
+    let mut calls=0;
+    loop {let message=receive();match message["kind"].as_str().unwrap(){
+        "health"=>send(message),
+        "shutdown"=>{send(message);return},
+        "cancel"=>send(json!({"kind":"error","id":message["id"],"error":"dever.cancelled","payload":null})),
+        "call"=>{calls+=1;let operation=message["operation"].as_str().unwrap();let payload=match operation{
+            "add"=>json!({"out":message["payload"]["value"].as_i64().unwrap()+setting["offset"].as_i64().unwrap(),"calls":calls}),
+            "echo"=>json!({"out":message["payload"]["value"]}),
+            "fail"=>{send(json!({"kind":"error","id":message["id"],"error":"demo.service.port.Error.Rejected","payload":{"message":"business rejection"}}));continue},
+            "invalid"=>json!({"out":200}),
+            "hang"=>continue,
+            "unit"=>json!({}),
+            "device"=>json!({"out":std::env::var("CUDA_VISIBLE_DEVICES").ok(),"secret":std::env::var("DEVER_TEST_SECRET").ok()}),
+            _=>panic!("unknown test operation"),
+        };send(json!({"kind":"result","id":message["id"],"payload":payload}));},
+        _=>panic!("unknown protocol message"),
+    }}
+}

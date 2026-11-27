@@ -1,0 +1,3 @@
+cmd submit = app.submit
+cmd submitAll = app.submitAll
+job publish(input: app.Payload) retry(2) timeout(1000) = app.apply

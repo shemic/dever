@@ -1,0 +1,212 @@
+type Header {
+  name: Text
+  value: Bytes
+}
+
+type Request {
+  method: Text
+  target: Text
+  headers: List<Header>
+  body: Bytes
+}
+
+type Response {
+  status: Int
+  headers: List<Header>
+  body: Bytes
+}
+
+type Http2Limits {
+  streams: Int
+  stream_window_bytes: Int
+  connection_window_bytes: Int
+}
+
+type Limits {
+  header_bytes: Int
+  body_bytes: Int
+  timeout_ms: Int
+  connections: Int
+  http2: Http2Limits?
+}
+
+type ResponseResult {
+  Read(response: Response)
+  error Failed(message: Text)
+}
+
+type ServeResult {
+  Stopped
+  error Failed(message: Text)
+}
+
+type PoolLimits {
+  idle_ms: Int
+  chunk_bytes: Int
+  read_ms: Int
+}
+
+type LiveLimits {
+  chunk_bytes: Int
+  idle_ms: Int
+  heartbeat_ms: Int
+}
+
+defaultLiveLimits() (result: LiveLimits) {
+  result = LiveLimits { chunk_bytes = 65536, idle_ms = 60000, heartbeat_ms = 15000 }
+}
+
+flow serveLive(route: handler(request: Request, reply: dever.system.HttpReply) (), listener: dever.system.Listener, limits: Limits, live: LiveLimits) () {
+  result = dever.system.httpServeLive(route, listener, limits, live)
+  served(result)
+}
+
+flow serveLiveTls(route: handler(request: Request, reply: dever.system.HttpReply) (), listener: dever.system.Listener, limits: Limits, live: LiveLimits, tls: dever.system.ServerTls) () {
+  result = dever.system.httpServeLiveTls(route, listener, limits, live, tls)
+  served(result)
+}
+
+flow respond(reply: dever.system.HttpReply, response: Response) () {
+  result = dever.system.httpRespond(reply, response)
+  dever.io.wrote(result)
+}
+
+flow start(reply: dever.system.HttpReply, status: Int, headers: List<Header>) () {
+  result = dever.system.httpStart(reply, status, headers)
+  dever.io.wrote(result)
+}
+
+flow write(reply: dever.system.HttpReply, bytes: Bytes) () {
+  result = dever.system.httpWrite(reply, bytes)
+  dever.io.wrote(result)
+}
+
+flow finish(reply: dever.system.HttpReply) () {
+  result = dever.system.httpFinish(reply)
+  dever.io.wrote(result)
+}
+
+type StreamResponse {
+  status: Int
+  headers: List<Header>
+  body: AsyncStream<dever.io.ReadEvent>
+}
+
+type StreamRequest {
+  method: Text
+  target: Text
+  headers: List<Header>
+  body: AsyncStream<dever.io.ReadEvent>
+}
+
+flow openStream(client: dever.system.HttpClient, request: StreamRequest) (response: StreamResponse) {
+  result = dever.system.httpOpenStream(client, request)
+  response = readStreamResponse(result)
+}
+
+type StreamResponseResult {
+  Read(response: StreamResponse)
+  error Failed(message: Text)
+}
+
+rule readStreamResponse(result: StreamResponseResult) (response: StreamResponse)
+result {
+  Read(value) => value
+  Failed(message) => fail(StreamResponseResult.Failed(message))
+}
+
+flow open(client: dever.system.HttpClient, request: Request) (response: StreamResponse) {
+  result = dever.system.httpOpen(client, request)
+  response = readStreamResponse(result)
+}
+
+type ClientResult {
+  Ready(client: dever.system.HttpClient)
+  error Failed(message: Text)
+}
+
+defaultPoolLimits() (result: PoolLimits) {
+  result = PoolLimits { idle_ms = 10000, chunk_bytes = 65536, read_ms = 60000 }
+}
+
+rule readClient(result: ClientResult) (client: dever.system.HttpClient)
+result {
+  Ready(value) => value
+  Failed(message) => fail(ClientResult.Failed(message))
+}
+
+flow client(origin: Text, tls: dever.system.ClientTls, limits: Limits, pool: PoolLimits) (client: dever.system.HttpClient) {
+  result = dever.system.httpClient(origin, tls, limits, pool)
+  client = readClient(result)
+}
+
+flow request(client: dever.system.HttpClient, request: Request) (response: Response) {
+  result = dever.system.httpRequest(client, request)
+  response = readResponse(result)
+}
+
+flow closeClient(client: dever.system.HttpClient) () {
+  result = dever.system.httpCloseClient(client)
+  dever.io.closed(result)
+}
+
+done() () {
+
+}
+
+rule served(result: ServeResult) ()
+result {
+  Stopped => done()
+  Failed(message) => fail(ServeResult.Failed(message))
+}
+
+flow serve(route: handler(request: Request) (response: Response), listener: dever.system.Listener, limits: Limits) () {
+  result = dever.system.httpServe(route, listener, limits)
+  served(result)
+}
+
+flow serveTls(route: handler(request: Request) (response: Response), listener: dever.system.Listener, limits: Limits, tls: dever.system.ServerTls) () {
+  result = dever.system.httpServeTls(route, listener, limits, tls)
+  served(result)
+}
+
+defaultLimits() (result: Limits) {
+  result = Limits {
+    header_bytes = 8192
+    body_bytes = 1048576
+    timeout_ms = 5000
+    connections = 32
+    http2 = null
+  }
+}
+
+defaultHttp2Limits() (result: Http2Limits) {
+  result = Http2Limits { streams = 16, stream_window_bytes = 65535, connection_window_bytes = 262144 }
+}
+
+header(name: Text, value: Text) (result: Header) {
+  result = Header { name = name, value = dever.bytes.fromText(value) }
+}
+
+headerValue(headers: List<Header>, name: Text) (value: Bytes?) {
+  value = namedHeader(headers, text.lower(name))
+}
+
+loop namedHeader(headers: List<Header>, name: Text) (value: Bytes?)
+header in headers {
+  rule text.lower(header.name) == name {
+    true => first header.value
+    false => skip
+  }
+}
+
+rule readResponse(result: ResponseResult) (response: Response)
+result {
+  Read(value) => value
+  Failed(message) => fail(ResponseResult.Failed(message))
+}
+
+flow send(address: Text, port: Int, request: Request, limits: Limits) (response: Response) {
+  result = dever.system.httpSend(address, port, request, limits)
+  response = readResponse(result)
+}

@@ -1,0 +1,4 @@
+global type Tenant {
+  key: Text unique
+  active: Bool default true
+}

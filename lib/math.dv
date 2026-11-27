@@ -1,0 +1,31 @@
+sqrt(value: Float) (result: Float) {
+  result = dever.system.floatSqrt(value)
+}
+
+sin(value: Float) (result: Float) {
+  result = dever.system.floatSin(value)
+}
+
+cos(value: Float) (result: Float) {
+  result = dever.system.floatCos(value)
+}
+
+log(value: Float) (result: Float) {
+  result = dever.system.floatLog(value)
+}
+
+pow(value: Float, exponent: Float) (result: Float) {
+  result = dever.system.floatPow(value, exponent)
+}
+
+isNan(value: Float) (result: Bool) {
+  result = dever.system.floatIsNan(value)
+}
+
+isFinite(value: Float) (result: Bool) {
+  result = dever.system.floatIsFinite(value)
+}
+
+isInfinite(value: Float) (result: Bool) {
+  result = dever.system.floatIsInfinite(value)
+}

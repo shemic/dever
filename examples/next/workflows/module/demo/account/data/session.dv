@@ -1,0 +1,10 @@
+global type Session {
+  uuid: Uuid generated unique
+  subject: Text
+  user_id: data.user.id
+  tenant_id: data.tenant.id
+  tenant_key: Text
+  site: Text
+  expires_at: DateTime
+  revoked: Bool default false
+}

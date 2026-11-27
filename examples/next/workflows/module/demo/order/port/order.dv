@@ -1,0 +1,3 @@
+pay(key: Uuid, amount: Decimal) (receipt: Text) fails dever.process.Error
+
+notify(key: Uuid, receipt: Text) () fails dever.process.Error

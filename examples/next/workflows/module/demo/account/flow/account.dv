@@ -1,0 +1,28 @@
+type Identity {
+  id: Text
+  user_id: data.user.id?
+  tenant_id: data.tenant.id?
+}
+
+flow verify(claims: dever.auth.Claims) (identity: Identity) {
+  session_id = uuid.parse(claims.session)
+  check session_id != null else Unauthorized
+  selected_key = claims.tenant
+  check selected_key != null else Unauthorized
+  now = dever.time.now()
+  session = data.session.first(uuid == session_id and subject == claims.subject and site == claims.site and tenant_key == selected_key and revoked == false and expires_at > now)
+  check session != null else Unauthorized
+  user_active = data.user.exists(id == session.user_id and active == true)
+  check user_active else Unauthorized
+  tenant_active = data.tenant.exists(id == session.tenant_id and key == session.tenant_key and active == true)
+  check tenant_active else Unauthorized
+  member_active = data.membership.exists(user_id == session.user_id and tenant_id == session.tenant_id and active == true)
+  check member_active else Unauthorized
+  identity = Identity { id = session.subject, user_id = session.user_id, tenant_id = session.tenant_id }
+}
+
+flow userId() (user_id: data.user.id) {
+  current: data.user.id? = dever.auth.userId()
+  check current != null else Unauthorized
+  user_id = current
+}

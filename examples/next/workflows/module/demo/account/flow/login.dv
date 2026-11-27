@@ -1,0 +1,31 @@
+flow login(username: Text, password: Secret, tenant: Text) (user_id: data.user.id) {
+  normalized = text.lower(text.trim(username))
+  credential = data.credential.first(username == normalized and active == true)
+  check credential != null else Unauthorized
+  valid = blocking(dever.crypto.passwordVerify(password, credential.password_hash))
+  check valid else Unauthorized
+  site = dever.site.key()
+  session = app.establishLogin(credential.id, credential.password_hash, tenant, site)
+  dever.auth.issueCookie(session.subject, uuid.toText(session.uuid), session.tenant_key)
+  user_id = session.user_id
+}
+
+transaction flow establishLogin(credential_id: data.credential.id, verified_hash: Text, selected_key: Text, site_key: Text) (session: data.session.Session) {
+  credential = data.credential.first(id == credential_id and password_hash == verified_hash and active == true)
+  check credential != null else Unauthorized
+  user = data.user.first(id == credential.user_id and active == true)
+  check user != null else Unauthorized
+  tenant = data.tenant.first(key == selected_key and active == true)
+  check tenant != null else Unauthorized
+  member_active = data.membership.exists(user_id == user.id and tenant_id == tenant.id and active == true)
+  check member_active else Unauthorized
+  now = dever.time.now()
+  session = data.session.create({
+    subject = uuid.toText(user.uuid)
+    user_id = user.id
+    tenant_id = tenant.id
+    tenant_key = tenant.key
+    site = site_key
+    expires_at = dever.time.add(now, dever.time.duration(3600000))
+  })
+}

@@ -1,0 +1,14 @@
+{
+  "database": {
+    "default": {
+      "type": "sqlite",
+      "path": "data/cms.db"
+    }
+  },
+  "sites": {
+    "admin": { "path": "admin" },
+    "front": { "path": "front" }
+  },
+  "http": { "host": "127.0.0.1", "port": 18090 },
+  "log": { "level": "info" }
+}

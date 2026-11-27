@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逃出房间 · Dever</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 38rem; margin: 4rem auto; padding: 0 1.25rem; line-height: 1.7; }
+  h1 { font-size: 2rem; margin-bottom: .5rem; }
+  #story { min-height: 6rem; font-size: 1.15rem; }
+  fieldset { border: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .7rem; }
+  button { padding: .7rem 1.1rem; font: inherit; cursor: pointer; }
+  #status { min-height: 2rem; }
+</style>
+<main>
+  <p>DEVER · 文字游戏</p>
+  <h1>逃出房间</h1>
+  <p>看看周围，找到钥匙，再打开那扇门。</p>
+  <p id="story" aria-live="polite"></p>
+  <fieldset id="actions" disabled>
+    <button data-action="Look">查看房间</button>
+    <button data-action="Search">寻找钥匙</button>
+    <button data-action="Open">打开门</button>
+    <button data-action="Quit">结束探索</button>
+  </fieldset>
+  <p id="status" role="status"></p>
+  <button id="restart">重新开始</button>
+</main>
+<script type="module">
+  const story = document.querySelector('#story');
+  const actions = document.querySelector('#actions');
+  const status = document.querySelector('#status');
+  const restart = document.querySelector('#restart');
+  let stage;
+
+  async function play(operation, input) {
+    actions.disabled = true;
+    restart.disabled = true;
+    status.textContent = '正在进行…';
+    try {
+      const response = await fetch('/game/escape/web/game/' + operation, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message);
+      stage = result.data.stage;
+      story.textContent = result.data.message;
+      const finished = stage === 'Won' || stage === 'GaveUp';
+      actions.disabled = finished;
+      status.textContent = finished ? '本次探索结束，可以重新开始。' : '选择下一步行动。';
+    } catch (error) {
+      status.textContent = '请求失败：' + error.message + '。请点击重新开始。';
+    } finally {
+      restart.disabled = false;
+    }
+  }
+  for (const button of actions.querySelectorAll('button')) {
+    button.addEventListener('click', () => play('step', { stage, action: button.dataset.action }));
+  }
+  restart.addEventListener('click', () => play('play', { actions: [] }));
+  await play('play', { actions: [] });
+</script>
+</html>

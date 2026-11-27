@@ -1,0 +1,3 @@
+flow ticks(millis: Int) (values: AsyncStream<Int>) {
+  values = dever.system.taskTicks(millis)
+}

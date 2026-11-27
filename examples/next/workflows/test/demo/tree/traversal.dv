@@ -1,0 +1,4 @@
+traversal() () {
+  nodes = [app.Node { id = 1, name = "总部", children = [2, 3] }, app.Node { id = 2, name = "开发", children = [4] }, app.Node { id = 3, name = "测试", children = [4] }, app.Node { id = 4, name = "共享小组", children = [1] }]
+  assertEq(app.names(nodes, 1), ["总部", "开发", "测试", "共享小组"])
+}

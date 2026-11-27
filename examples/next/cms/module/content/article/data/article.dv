@@ -1,0 +1,12 @@
+type Status {
+  Draft
+  Published
+}
+
+type Article {
+  title: Text(1, 120)
+  body: Text(1, 20000) raw
+  status: Status default Draft index
+  published_at: DateTime?
+  category_id: data.category.id?
+}

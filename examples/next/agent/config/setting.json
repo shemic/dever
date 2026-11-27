@@ -1,0 +1,14 @@
+{
+  "adapter": {
+    "assistant.agent": {
+      "setting": {
+        "endpoint": "http://ollama.example.invalid:11434/api/chat",
+        "model": "replace-with-your-tool-capable-model",
+        "timeout_ms": 30000
+      }
+    }
+  },
+  "sites": { "web": { "path": "web" } },
+  "http": { "host": "127.0.0.1", "port": 18091 },
+  "log": { "level": "info" }
+}

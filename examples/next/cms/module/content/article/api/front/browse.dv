@@ -1,0 +1,7 @@
+public get list = app.browse
+
+public get detail = app.detail
+
+public post comment = app.comment
+
+public get comments = app.comments

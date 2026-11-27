@@ -1,0 +1,8 @@
+flow readArgs() (out: List<Text>)
+| step | kind | do |
+| out | flow | dever.process.arguments() |
+
+flow throughTask() (out: List<Text>)
+| step | kind | do |
+| task | calc | run(readArgs()) |
+| out | calc | wait(task) |

@@ -1,0 +1,112 @@
+use std::{alloc::{GlobalAlloc, Layout, System}, future::{Future, poll_fn}, task::Poll, sync::atomic::{AtomicBool, AtomicUsize, Ordering}};
+struct Counting;
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static WATCH: AtomicUsize = AtomicUsize::new(0);
+static FREED: AtomicBool = AtomicBool::new(false);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(pointer, layout, size) }
+    }
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        if pointer as usize == WATCH.load(Ordering::Relaxed) { FREED.store(true, Ordering::Relaxed); }
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+dever_runtime::task::execute(true, async {
+    // 只轮询两次，中间不轮询被测 future；第二次已全部就绪才能证明首轮启动了两步。
+    let mut pending = Box::pin(@together@());
+    poll_fn(|context| { assert!(pending.as_mut().poll(context).is_pending()); Poll::Ready(()) }).await;
+    dever_runtime::task::sleep(25).await.unwrap();
+    let result = poll_fn(|context| match pending.as_mut().poll(context) {
+        Poll::Ready(result) => Poll::Ready(result.unwrap()),
+        Poll::Pending => panic!("parallel steps did not start in the same poll"),
+    }).await;
+    assert_eq!((result.f0, result.f1), (11, 22));
+
+    let mut pending = Box::pin(@tiedErrors@(0));
+    poll_fn(|context| { assert!(pending.as_mut().poll(context).is_pending()); Poll::Ready(()) }).await;
+    dever_runtime::task::sleep(25).await.unwrap();
+    assert!(matches!(pending.await, Err(Failure::@Trouble@(@Trouble@::Left))));
+    assert!(matches!(@firstObserved@(0).await, Err(Failure::@Trouble@(@Trouble@::Right))));
+    assert!(matches!(@argumentsFirst@(0).await, Err(Failure::@Trouble@(@Trouble@::Left))));
+    assert!(matches!(@syncArgumentsFirst@(0), Err(Failure::@Trouble@(@Trouble@::Left))));
+    assert!(matches!(@neverGroup@().await, Err(Failure::@Trouble@(@Trouble@::Left))));
+
+    let text = "shared 文本".repeat(1000);
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let result = @shared@(&text).await.unwrap();
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), before);
+    assert_eq!((result.f0, result.f1), (text.chars().count() as i64, text.chars().count() as i64));
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let result = @mixed@(text).await.unwrap();
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 1);
+    assert_eq!(result.f0, result.f1.chars().count() as i64);
+
+    let pair = @Pair@ { f0: "left".repeat(1000), f1: "right".repeat(1000) };
+    let pointer = pair.f1.as_ptr();
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let result = @fields@(pair).await.unwrap();
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), before);
+    assert_eq!(result.f1.as_ptr(), pointer);
+    let pair = @Pair@ { f0: "left".repeat(1000), f1: "right".repeat(1000) };
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let result = @sameField@(&pair).await.unwrap();
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 1);
+    assert_eq!(result.f0, 4000);
+    assert_eq!(result.f1.len(), 4000);
+    let pair = @Pair@ { f0: "alias".repeat(1000), f1: String::new() };
+    let result = @alias@(&pair).await.unwrap();
+    assert_eq!(result.f0, result.f1.len() as i64);
+
+    let text = "cancelled".repeat(1000);
+    WATCH.store(text.as_ptr() as usize, Ordering::Relaxed);
+    FREED.store(false, Ordering::Relaxed);
+    assert!(@cancelledBuffer@(text, 0).await.is_err());
+    assert!(FREED.load(Ordering::Relaxed), "failure must release pending owned input before returning");
+    WATCH.store(0, Ordering::Relaxed);
+    let text = "pending".repeat(1000);
+    WATCH.store(text.as_ptr() as usize, Ordering::Relaxed);
+    FREED.store(false, Ordering::Relaxed);
+    let mut pending = Box::pin(@pendingBuffer@(text));
+    poll_fn(|context| { assert!(pending.as_mut().poll(context).is_pending()); Poll::Ready(()) }).await;
+    assert!(!FREED.load(Ordering::Relaxed));
+    drop(pending);
+    assert!(FREED.load(Ordering::Relaxed), "caller cancellation must drop the entire group");
+    WATCH.store(0, Ordering::Relaxed);
+
+    let result = @captured@(0).await.unwrap();
+    assert_eq!((result.f0, result.f1), (-1, 17));
+    assert_eq!(@handlerStart@(2).await.unwrap(), 5);
+    let result = @decimals@(Decimal::parse("0.2").unwrap()).await.unwrap();
+    assert_eq!(result.f0, Decimal::parse("0.3").unwrap());
+    assert_eq!(result.f1, Decimal::parse("0.4").unwrap());
+    let result = @temporaryValues@(String::from("abcdef")).await.unwrap();
+    assert_eq!((result.f0, result.f1, result.f2, result.f4), (6, 6, 7, 1));
+    let text = String::from("captured input");
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let result = @valueCapture@(text).await.unwrap();
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 1);
+    assert_eq!(result.f0, result.f1);
+    let result = @expressionCapture@(String::from("nested expression")).await.unwrap();
+    assert_eq!(result.f0, result.f1);
+    let result = @pureGroup@(10);
+    assert_eq!((result.f0, result.f1), (11, 12));
+    assert_eq!(@twoGroups@(2).await.unwrap(), 11);
+    @doTogether@().await.unwrap();
+}).unwrap();
+
+let text = "fault-owned-input".repeat(1000);
+WATCH.store(text.as_ptr() as usize, Ordering::Relaxed);
+FREED.store(false, Ordering::Relaxed);
+let error = std::panic::catch_unwind(|| dever_runtime::task::execute(true, @faultGroup@(text, i64::MAX))).unwrap_err();
+assert!(error.downcast_ref::<&'static dever_runtime::value::FaultInfo>().is_some());
+assert!(FREED.load(Ordering::Relaxed));
+WATCH.store(0, Ordering::Relaxed);

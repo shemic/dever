@@ -1,0 +1,255 @@
+//! 独立参考的真实入口责任：配置、Model 结构与具名 JSON 的单次编解码预算。
+use super::*;
+use rusqlite::OptionalExtension;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde_json::ser::{CompactFormatter, Formatter};
+use std::{
+    fmt,
+    io::{self, Write},
+    marker::PhantomData,
+    path::{Component, Path},
+};
+include!("schemas.rs");
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_VALUES: usize = 65536;
+const MAX_DEPTH: usize = 64;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setting {
+    database: Databases,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Databases {
+    default: Sqlite,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sqlite {
+    #[serde(rename = "type")]
+    kind: String,
+    path: String,
+    max_connections: usize,
+    max_page_size: usize,
+}
+pub(super) fn command(args: &[String]) -> Result<(String, &str, &str)> {
+    if args.len() != 5 || args[1] != "--config" {
+        return Err("expected --config FILE CMD JSON".into());
+    }
+    let path = Path::new(&args[2]).canonicalize()?;
+    let setting: Setting = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    let setting = setting.database.default;
+    if setting.kind != "sqlite"
+        || setting.max_connections != 1
+        || setting.max_page_size != MAX_PAGE as usize
+    {
+        return Err("this reference requires SQLite, one connection and max_page_size=1024".into());
+    }
+    let relative = Path::new(&setting.path);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err("database path must be relative to the application directory".into());
+    }
+    let database = path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing project root")?
+        .join(relative);
+    let operation = match args[3].as_str() {
+        "benchmark.article.page" => "page",
+        "benchmark.article.cursor" => "cursor",
+        "benchmark.read.page" => "relations",
+        _ => return Err("unknown Model command".into()),
+    };
+    Ok((
+        database
+            .to_str()
+            .ok_or("database path is not UTF-8")?
+            .into(),
+        operation,
+        &args[4],
+    ))
+}
+
+pub(super) async fn verify(work: &Work, lease: &mut Option<Lease>) -> Result<()> {
+    work.call(lease, TIMEOUT, |db| {
+        for &(table, expected) in SCHEMAS {
+            let recorded: Option<(String,String)> = db.query_row(
+                "SELECT definition,catalog FROM _dever_history WHERE name=?1", [table],
+                |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+            let (definition, catalog) = recorded.ok_or("Model schema is missing")?;
+            let mut query = db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE tbl_name=?1 AND sql IS NOT NULL ORDER BY type,name")?;
+            let actual = query.query_map([table], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if definition != expected || catalog != serde_json::to_string(&actual)? {
+                return Err("Model schema is outdated or changed".into());
+            }
+        }
+        Ok(())
+    }).await
+}
+
+fn object<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<T, D::Error> {
+    struct Named<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a named JSON object")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> std::result::Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    input.deserialize_map(Named(PhantomData))
+}
+pub(super) fn decode<T: serde::de::DeserializeOwned>(input: &str) -> Result<T> {
+    // 本夹具的输入类型最多三层、十一个值；只须在具名解码边界检查字节数。
+    if input.len() > MAX_BYTES {
+        return Err("JSON exceeds 16 MiB".into());
+    }
+    let mut decoder = serde_json::Deserializer::from_str(input);
+    let value = object(&mut decoder)?;
+    decoder.end()?;
+    Ok(value)
+}
+pub(super) fn after<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<Article>, D::Error> {
+    struct OptionalRecord;
+    impl<'de> Visitor<'de> for OptionalRecord {
+        type Value = Option<Article>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("null or a Model object")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_some<D: serde::Deserializer<'de>>(
+            self,
+            input: D,
+        ) -> std::result::Result<Self::Value, D::Error> {
+            object(input).map(Some)
+        }
+    }
+    input.deserialize_option(OptionalRecord)
+}
+pub(super) fn moment(text: &str, value: chrono::DateTime<chrono::FixedOffset>) -> Result<()> {
+    use chrono::{Datelike, Timelike};
+    let fraction = text.get(19..).and_then(|part| part.strip_prefix('.'));
+    if fraction.is_some_and(|part| part.bytes().take_while(u8::is_ascii_digit).count() > 3)
+        || value.nanosecond() >= 1_000_000_000
+        || !value.nanosecond().is_multiple_of(1_000_000)
+        || !(0..=9999).contains(&value.with_timezone(&chrono::Utc).year())
+    {
+        return Err(
+            "DateTime requires four-digit UTC year, milliseconds and no leap seconds".into(),
+        );
+    }
+    Ok(())
+}
+
+struct Output(Vec<u8>);
+impl Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_BYTES - self.0.len() {
+            return Err(io::Error::other("JSON exceeds 16 MiB"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+struct Limit {
+    depth: usize,
+    values: usize,
+}
+impl Limit {
+    fn open(&mut self) -> io::Result<()> {
+        if self.depth == MAX_DEPTH {
+            return Err(io::Error::other("JSON depth limit"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+    fn value(&mut self) -> io::Result<()> {
+        if self.values == MAX_VALUES {
+            return Err(io::Error::other("JSON value limit"));
+        }
+        self.values += 1;
+        Ok(())
+    }
+}
+impl Formatter for Limit {
+    fn begin_array<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<()> {
+        self.open()?;
+        CompactFormatter.begin_array(out)
+    }
+    fn end_array<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_array(out)
+    }
+    fn begin_array_value<W: Write + ?Sized>(&mut self, out: &mut W, first: bool) -> io::Result<()> {
+        self.value()?;
+        CompactFormatter.begin_array_value(out, first)
+    }
+    fn begin_object<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<()> {
+        self.open()?;
+        CompactFormatter.begin_object(out)
+    }
+    fn end_object<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_object(out)
+    }
+    fn begin_object_value<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<()> {
+        self.value()?;
+        CompactFormatter.begin_object_value(out)
+    }
+}
+pub(super) fn encode<T: Serialize + ?Sized>(data: &T) -> Result<String> {
+    #[derive(Serialize)]
+    struct Response<'a, T: ?Sized> {
+        code: u16,
+        message: &'static str,
+        data: &'a T,
+    }
+    let mut out = Output(Vec::with_capacity(128));
+    Response {
+        code: 0,
+        message: "ok",
+        data,
+    }
+    .serialize(&mut serde_json::Serializer::with_formatter(
+        &mut out,
+        Limit {
+            depth: 0,
+            values: 1,
+        },
+    ))?;
+    Ok(String::from_utf8(out.0)?)
+}
+pub(super) fn self_test() -> Result<()> {
+    assert!(encode(&vec![0u8; MAX_VALUES - 4]).is_ok());
+    assert!(encode(&vec![0u8; MAX_VALUES - 3]).is_err());
+    let mut value = serde_json::Value::Null;
+    for _ in 0..MAX_DEPTH - 1 {
+        value = serde_json::json!([value]);
+    }
+    assert!(encode(&value).is_ok());
+    assert!(encode(&serde_json::json!([value])).is_err());
+    let overhead = encode("")?.len();
+    assert_eq!(encode(&"x".repeat(MAX_BYTES - overhead))?.len(), MAX_BYTES);
+    assert!(encode(&"x".repeat(MAX_BYTES - overhead + 1)).is_err());
+    println!("byte/value/depth boundaries passed");
+    Ok(())
+}

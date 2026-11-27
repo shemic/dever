@@ -1,0 +1,7 @@
+parse(value: Text) (result: Uuid?) {
+  result = dever.system.uuidParse(value)
+}
+
+toText(value: Uuid) (result: Text) {
+  result = dever.system.uuidToText(value)
+}

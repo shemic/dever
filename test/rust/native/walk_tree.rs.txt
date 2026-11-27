@@ -1,0 +1,22 @@
+let nodes = vec![
+    @Node@ { f0: 1, f1: "根".into(), f2: vec![2, 3] },
+    @Node@ { f0: 2, f1: "子甲".into(), f2: vec![3, 1] },
+    @Node@ { f0: 3, f1: "子乙".into(), f2: vec![] },
+];
+assert_eq!(@names@(nodes, 1).unwrap(), vec!["根", "子甲", "子乙"]);
+assert!(matches!(@names@(vec![], 1), Err(Failure::Api(ApiError::Invalid))));
+let missing = vec![@Node@ { f0: 1, f1: "缺少孩子".into(), f2: vec![2] }];
+assert!(matches!(@names@(missing, 1), Err(Failure::Api(ApiError::Invalid))));
+let duplicate = vec![
+    @Node@ { f0: 1, f1: "同一编号".into(), f2: vec![] },
+    @Node@ { f0: 1, f1: "重复编号".into(), f2: vec![] },
+];
+assert!(matches!(@names@(duplicate, 1), Err(Failure::@Error@(@Error@::DuplicateKey))));
+let nodes = vec![@Node@ { f0: 1, f1: "游标保留节点表原存储".into(), f2: vec![] }];
+let cursor = @start@(nodes, 1).unwrap();
+let name_pointer = cursor.f0.get(&1).unwrap().f1.as_ptr();
+let cursor = @enqueueChild@(2, cursor);
+assert_eq!(cursor.f0.get(&1).unwrap().f1.as_ptr(), name_pointer);
+let cursor = @enqueueChildren@(&[3, 4, 2], cursor);
+assert_eq!(cursor.f0.get(&1).unwrap().f1.as_ptr(), name_pointer);
+assert_eq!(cursor.f1, vec![1, 2, 3, 4]);

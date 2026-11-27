@@ -1,0 +1,65 @@
+transaction flow create(title: Text, body: Text) (article: data.Article) {
+  article = data.create({ title = title, body = body })
+}
+
+transaction flow edit(article_id: data.id, title: Text, body: Text) () {
+  changed = data.update({ where = id == article_id and status == Draft }, { title = title, body = body })
+  check changed == 1 else Conflict
+}
+
+transaction flow publish(article_id: data.id) () {
+  now = dever.time.now()
+  changed = data.update({ where = id == article_id and status == Draft }, { status = Published, published_at = now })
+  check changed == 1 else Conflict
+}
+
+transaction flow unpublish(article_id: data.id) () {
+  changed = data.update({ where = id == article_id and status == Published }, { status = Draft, published_at = null })
+  check changed == 1 else Conflict
+}
+
+transaction flow remove(article_id: data.id) () {
+  changed = data.delete({ where = id == article_id and status == Draft })
+  check changed == 1 else Conflict
+}
+
+flow list(page: Int >= 1) (articles: data.Page) {
+  articles = data.page(order = [created_at.desc, id.desc], page = page, size = 10)
+}
+
+flow browse(page: Int >= 1) (articles: data.Page) {
+  articles = data.page(status == Published, order = [published_at.desc, id.desc], page = page, size = 10)
+}
+
+flow detail(article_id: data.id) (article: data.Article) {
+  found = data.first(id == article_id and status == Published)
+  check found != null else NotFound
+  article = found
+}
+
+transaction flow createCategory(name: Text) (category: data.category.Category) {
+  category = data.category.create({ name = name })
+}
+
+transaction flow assignCategory(article_id: data.id, category_id: data.category.id) () {
+  changed = data.update({ where = id == article_id }, { category_id = category_id })
+  check changed == 1 else NotFound
+}
+
+transaction flow comment(article_id: data.id, author: Text, body: Text) (comment: data.comment.Comment) {
+  accepted = data.update({ where = id == article_id and status == Published }, { status = Published })
+  check accepted == 1 else NotFound
+  comment = data.comment.create({ article_id = article_id, author = author, body = body })
+}
+
+transaction flow moderate(comment_id: data.comment.id, approve: Bool) () {
+  chosen = app.verdict(approve)
+  changed = data.comment.update({ where = id == comment_id and status == Pending }, { status = chosen })
+  check changed == 1 else Conflict
+}
+
+flow comments(target_id: data.id, page: Int >= 1) (comments: data.comment.Page) {
+  article = data.first(id == target_id and status == Published)
+  check article != null else NotFound
+  comments = data.comment.page(article_id == target_id and status == Approved, order = [created_at.asc, id.asc], page = page, size = 20)
+}

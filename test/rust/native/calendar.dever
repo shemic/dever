@@ -1,0 +1,84 @@
+readDatetime(text: Text) (out: DateTime) {
+  out = dever.time.parseDatetime(text)
+}
+
+writeDatetime(value: DateTime) (out: Text) {
+  out = dever.time.formatDatetime(value)
+}
+
+readDate(text: Text) (out: Date) {
+  out = dever.time.parseDate(text)
+}
+
+writeDate(value: Date) (out: Text) {
+  out = dever.time.formatDate(value)
+}
+
+readTime(text: Text) (out: Time) {
+  out = dever.time.parseTime(text)
+}
+
+writeTime(value: Time) (out: Text) {
+  out = dever.time.formatTime(value)
+}
+
+durationMillis(value: Int) (out: Duration) {
+  out = dever.time.duration(value)
+}
+
+addTime(value: DateTime, duration: Duration) (out: DateTime) {
+  out = dever.time.add(value, duration)
+}
+
+subtractTime(value: DateTime, duration: Duration) (out: DateTime) {
+  out = dever.time.subtract(value, duration)
+}
+
+timeDifference(later: DateTime, earlier: DateTime) (out: Duration) {
+  out = dever.time.difference(later, earlier)
+}
+
+loop orderDateTime(values: List<DateTime>) (oldest: DateTime?, newest: DateTime?, ordered: List<DateTime>)
+| each value in values | sort | result |
+| oldest | - | min value |
+| newest | - | max value |
+| ordered | [value.asc] | list value |
+
+loop orderDate(values: List<Date>) (oldest: Date?, newest: Date?, ordered: List<Date>)
+| each value in values | sort | result |
+| oldest | - | min value |
+| newest | - | max value |
+| ordered | [value.asc] | list value |
+
+loop orderTime(values: List<Time>) (oldest: Time?, newest: Time?, ordered: List<Time>)
+| each value in values | sort | result |
+| oldest | - | min value |
+| newest | - | max value |
+| ordered | [value.asc] | list value |
+
+loop orderDuration(values: List<Duration>) (oldest: Duration?, newest: Duration?, ordered: List<Duration>)
+| each value in values | sort | result |
+| oldest | - | min value |
+| newest | - | max value |
+| ordered | [value.asc] | list value |
+
+type Schedule {
+  start: DateTime
+  day: Date
+  at: Time
+  delay: Duration
+}
+
+echo(value: Schedule) (out: Schedule) { out = value }
+json(value: Schedule) (out: Schedule) { out = dever.json.decode(dever.json.encode(value)) }
+captured(text: Text) (out: dever.time.DateTimeResult) { out = result(dever.time.parseDatetime(text)) }
+invalidOutput(millis: Int) (out: DateTime) {
+  out = dever.time.add(dever.time.parseDatetime("1970-01-01T00:00:00Z"), dever.time.duration(millis))
+}
+cmd echo = app.echo
+cmd json = app.json
+cmd invalid = app.invalidOutput
+
+isEarlier(first: DateTime, second: DateTime) (out: Bool) {
+  out = first < second
+}

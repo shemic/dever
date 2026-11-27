@@ -1,0 +1,3 @@
+cmd batch = app.batch
+
+cmd count = app.count

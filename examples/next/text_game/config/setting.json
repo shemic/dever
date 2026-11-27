@@ -1,0 +1,4 @@
+{
+  "sites": { "web": { "path": "web", "hosts": ["localhost", "127.0.0.1"], "front": { "component": "game", "path": "/" } } },
+  "http": { "host": "127.0.0.1", "port": 18092 }
+}

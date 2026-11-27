@@ -1,0 +1,9 @@
+flow create(title: Text) (request: data.request.Request) {
+  request = data.request.create({ title = title })
+}
+
+transaction flow review(request_id: data.request.id, approve: Bool) () {
+  chosen = app.decision(approve)
+  changed = data.request.update({ where = id == request_id and status == Pending }, { status = chosen })
+  check changed == 1 else Conflict
+}

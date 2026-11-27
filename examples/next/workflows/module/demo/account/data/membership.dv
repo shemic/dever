@@ -1,0 +1,7 @@
+global type Membership {
+  user_id: data.user.id
+  tenant_id: data.tenant.id
+  active: Bool default true
+}
+
+unique(user_id, tenant_id)

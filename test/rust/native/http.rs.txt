@@ -1,0 +1,31 @@
+use std::io::{Read, Write};
+use dever_runtime::{task, Bytes};
+assert!(@records@());
+for scheduled in [false, true] {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = i64::from(listener.local_addr().unwrap().port());
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\nhello") {
+            let mut bytes = [0; 4096];
+            let size = stream.read(&mut bytes).unwrap();
+            assert_ne!(size, 0);
+            request.extend_from_slice(&bytes[..size]);
+        }
+        assert!(request.starts_with(b"POST /echo?q=1 HTTP/1.1\r\n"));
+        stream.write_all(b"HTTP/1.1 202 Accepted\r\nX-Test: one\r\nX-Test: two\r\nContent-Length: 5\r\n\r\nworld").unwrap();
+    });
+    let body = Bytes::from_static(b"hello");
+    let response = if scheduled {
+        task::run(true, 8, async |scope| @scheduled@(scope, "127.0.0.1".into(), port, body).await).unwrap().unwrap()
+    } else {
+        task::execute(true, @fetch@("127.0.0.1", port, body)).unwrap().unwrap()
+    };
+    assert_eq!(response.status, 202);
+    assert_eq!(response.body, Bytes::from_static(b"world"));
+    assert_eq!(response.headers.iter().filter(|header| header.name == "x-test").count(), 2);
+    peer.join().unwrap();
+}
+assert!(task::execute(true, @fetch@("localhost", 1, Bytes::new())).unwrap().is_err());

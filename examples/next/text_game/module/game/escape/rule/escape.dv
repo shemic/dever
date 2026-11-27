@@ -1,0 +1,13 @@
+rule step(stage: Stage, action: Action) (turn: Turn)
+(stage, action) {
+  (Locked, Look) => Turn { stage = Locked, message = "门锁着，桌上有一个盒子。" }
+  (Locked, Search) => Turn { stage = KeyFound, message = "你在盒子里找到了钥匙。" }
+  (Locked, Open) => Turn { stage = Locked, message = "门打不开，需要钥匙。" }
+  (KeyFound, Look) => Turn { stage = KeyFound, message = "你拿着钥匙，出口就在前面。" }
+  (KeyFound, Search) => Turn { stage = KeyFound, message = "盒子空了，钥匙在你手里。" }
+  (KeyFound, Open) => Turn { stage = Won, message = "门开了，你逃出了房间！" }
+  (Locked, Quit) => Turn { stage = GaveUp, message = "你结束了这次探索。" }
+  (KeyFound, Quit) => Turn { stage = GaveUp, message = "你结束了这次探索。" }
+  (Won, -) => Turn { stage = Won, message = "你已经逃出房间了。" }
+  (GaveUp, -) => Turn { stage = GaveUp, message = "这次探索已经结束。" }
+}

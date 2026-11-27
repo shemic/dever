@@ -1,0 +1,4 @@
+loop summaries(rows: List<data.item.Item>) (items: List<Item>)
+row in rows {
+  list Item { id = row.id, title = row.title, category = app.loadedName(row.category) }
+}

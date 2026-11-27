@@ -1,0 +1,33 @@
+type ClientResult {
+  Ready(config: dever.system.ClientTls)
+  error Failed(message: Text)
+}
+
+type ServerResult {
+  Ready(config: dever.system.ServerTls)
+  error Failed(message: Text)
+}
+
+rule clientConfig(result: ClientResult) (config: dever.system.ClientTls)
+result {
+  Ready(config) => config
+  Failed(message) => fail(ClientResult.Failed(message))
+}
+
+rule serverConfig(result: ServerResult) (config: dever.system.ServerTls)
+result {
+  Ready(config) => config
+  Failed(message) => fail(ServerResult.Failed(message))
+}
+
+system() (config: dever.system.ClientTls) {
+  config = dever.system.tlsSystem()
+}
+
+client(ca_pem: Bytes) (config: dever.system.ClientTls) {
+  config = clientConfig(dever.system.tlsClient(ca_pem))
+}
+
+server(cert_pem: Bytes, key_pem: Bytes) (config: dever.system.ServerTls) {
+  config = serverConfig(dever.system.tlsServer(cert_pem, key_pem))
+}

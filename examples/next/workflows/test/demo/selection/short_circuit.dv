@@ -1,0 +1,12 @@
+flow shortCircuit() ()
+| step     | kind | do |
+| selected | loop | app.select(["no", "yes"]) |
+| -        | calc | assertEq(selected, ["yes"]) |
+| found    | loop | app.find(["no", "yes", "explode"]) |
+| -        | calc | assertEq(found, "yes") |
+
+rule port.accept(value: Text) (accepted: Bool)
+| value     | accepted |
+| "yes"     | true |
+| "explode" | fail(dever.process.Error.Failed("不应继续调用命中之后的元素")) |
+| other     | false |

@@ -1,0 +1,46 @@
+rule readMessage(state: dever.websocket.ReceiveState) (message: dever.websocket.Message)
+| state | message |
+| Read(value) | value |
+| End | fail(Invalid) |
+
+done() () {}
+
+rule ended(state: dever.websocket.ReceiveState) ()
+| state | do |
+| Read(value) | fail(Invalid) |
+| End | done() |
+
+flow echo(request: dever.http.Request, reply: dever.system.HttpReply) ()
+| step | kind | do |
+| socket | flow | dever.websocket.accept(reply, dever.websocket.defaultLimits()) |
+| state | flow | dever.websocket.receive(socket) |
+| message | rule | readMessage(state) |
+| - | flow | dever.websocket.send(socket, message) |
+| ending | flow | dever.websocket.receive(socket) |
+| - | rule | ended(ending) |
+
+flow start(listener: dever.system.Listener) ()
+| step | kind | do |
+| - | flow | dever.http.serveLive(echo, listener, dever.http.defaultLimits(), dever.http.defaultLiveLimits()) |
+
+flow exchange(port: Int) (message: dever.websocket.Message)
+| step | kind | do |
+| socket | flow | dever.websocket.connect("127.0.0.1", port, "/chat", dever.websocket.defaultLimits()) |
+| - | flow | dever.websocket.send(socket, dever.websocket.Message.Text("hello")) |
+| state | flow | dever.websocket.receive(socket) |
+| message | rule | readMessage(state) |
+| - | flow | dever.websocket.close(socket, 1000, "done") |
+
+rule messageSize(event: dever.websocket.MessageEvent) (size: Int)
+| event | size |
+| Read(value) | 1 |
+| Failed(message) | fail(dever.websocket.MessageEvent.Failed(message)) |
+
+loop countMessages(events: AsyncStream<dever.websocket.MessageEvent>) (count: Int)
+| each event in events | result |
+| count | sum messageSize(event) |
+
+flow drain(socket: dever.system.WebSocket) (count: Int)
+| step | kind | do |
+| events | flow | dever.websocket.messages(socket) |
+| count | loop | countMessages(events) |

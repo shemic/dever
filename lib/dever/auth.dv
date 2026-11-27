@@ -1,0 +1,26 @@
+type Claims {
+  subject: Text
+  session: Text
+  tenant: Text?
+  site: Text
+}
+
+type Permission {
+  key: Text
+  component: Text
+  domain: Text
+  site: Text
+  action: Text
+  method: Text
+  kind: Text
+}
+
+type Role {
+  id: Text
+  site: Text
+  name: Text
+  all_permissions: Bool
+  enabled: Bool
+  protected: Bool
+  permission_keys: List<Text>
+}

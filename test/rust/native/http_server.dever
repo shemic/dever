@@ -1,0 +1,90 @@
+setting prefix: Text
+
+echo(request: dever.http.Request) (response: dever.http.Response) {
+  response = dever.http.Response { status = 200, headers = [], body = request.body }
+}
+
+flow routed(request: dever.http.Request) (response: dever.http.Response)
+| step     | kind | do                  |
+| -        | flow | dever.time.sleep(1) |
+| response | calc | echo(request)       |
+
+flow scheduledRoute(request: dever.http.Request) (response: dever.http.Response)
+| step     | kind | do                   |
+| child    | calc | run(routed(request)) |
+| response | calc | wait(child)          |
+
+configured(request: dever.http.Request) (response: dever.http.Response) {
+  response = dever.http.Response {
+    status = 201
+    headers = [dever.http.header("x-prefix", prefix), dever.http.header("x-method", request.method), dever.http.header("x-target", request.target)]
+    body = request.body
+  }
+}
+
+failed(request: dever.http.Request) (response: dever.http.Response) {
+  check request.target != "/fail" else Invalid
+  response = echo(request)
+}
+
+overflow(request: dever.http.Request) (response: dever.http.Response) {
+  n = int.parse(dever.bytes.toText(request.body))
+  check n != null else Invalid
+  response = dever.http.Response { status = n + 1, headers = [], body = request.body }
+}
+
+flow start(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(echo, listener, limits) |
+
+flow startAsync(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(routed, listener, limits) |
+
+flow startTasks(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(scheduledRoute, listener, limits) |
+
+flow startConfig(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(configured, listener, limits) |
+
+flow startFailure(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(failed, listener, limits) |
+
+flow startFault(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| -    | flow | dever.http.serve(overflow, listener, limits) |
+
+flow startTls(listener: dever.system.Listener, limits: dever.http.Limits, tls: dever.system.ServerTls) ()
+| step | kind | do |
+| -    | flow | dever.http.serveTls(echo, listener, limits, tls) |
+
+flow liveRoute(request: dever.http.Request, reply: dever.system.HttpReply) ()
+| step | kind | do |
+| - | flow | dever.http.start(reply, 200, []) |
+| - | flow | dever.http.write(reply, request.body) |
+| - | flow | dever.http.finish(reply) |
+
+flow eventRoute(request: dever.http.Request, reply: dever.system.HttpReply) ()
+| step | kind | do |
+| - | flow | dever.sse.start(reply, []) |
+| - | flow | dever.sse.send(reply, dever.sse.Event { event = "message", data = dever.bytes.toText(request.body), id = null, retry_ms = null }) |
+| - | flow | dever.http.finish(reply) |
+
+flow completeRoute(request: dever.http.Request, reply: dever.system.HttpReply) ()
+| step | kind | do |
+| - | flow | dever.http.respond(reply, echo(request)) |
+
+flow startLive(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| - | flow | dever.http.serveLive(liveRoute, listener, limits, dever.http.defaultLiveLimits()) |
+
+flow startEvents(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| - | flow | dever.http.serveLive(eventRoute, listener, limits, dever.http.defaultLiveLimits()) |
+
+flow startComplete(listener: dever.system.Listener, limits: dever.http.Limits) ()
+| step | kind | do |
+| - | flow | dever.http.serveLive(completeRoute, listener, limits, dever.http.defaultLiveLimits()) |

@@ -1,0 +1,46 @@
+rule chunkSize(event: dever.io.ReadEvent) (out: Int)
+| event | out |
+| Chunk(bytes) | length(bytes) |
+| Failed(message) | fail(dever.io.ReadEvent.Failed(message)) |
+
+loop consumed(stream: AsyncStream<dever.io.ReadEvent>) (out: Int)
+| each event in stream | result |
+| out | sum chunkSize(event) |
+
+flow send(socket: dever.system.Socket, payload: Bytes) ()
+| step | kind | do |
+| - | flow | dever.net.write(socket, payload) |
+| - | flow | dever.net.close(socket) |
+
+flow roundTrip(host: Text, payload: Bytes) (out: Int)
+| step | kind | do |
+| listener | flow | dever.net.listen(host, 0) |
+| port | flow | dever.net.port(listener) |
+| client | flow | dever.net.connect(host, port) |
+| server | flow | dever.net.accept(listener) |
+| sender | calc | run(send(client, payload)) |
+| stream | flow | dever.net.chunks(server, 4096) |
+| out | loop | consumed(stream) |
+| - | calc | wait(sender) |
+| - | flow | dever.net.close(server) |
+| - | flow | dever.net.closeListener(listener) |
+
+flow dialTimed(address: Text, port: Int, milliseconds: Int) (out: dever.system.Socket)
+| step | kind | do |
+| out | flow | dever.net.connectTimeout(address, port, milliseconds) |
+
+flow readSome(socket: dever.system.Socket, limit: Int) (out: dever.io.ReadState)
+| step | kind | do |
+| out | flow | dever.net.read(socket, limit) |
+
+flow setTimeout(socket: dever.system.Socket, milliseconds: Int) ()
+| step | kind | do |
+| - | flow | dever.net.timeout(socket, milliseconds) |
+
+loop allSockets(stream: AsyncStream<dever.net.ConnectResult>) (out: List<dever.system.Socket>)
+| each event in stream | result |
+| out | list dever.net.connected(event) |
+
+flow incoming(listener: dever.system.Listener) (out: AsyncStream<dever.net.ConnectResult>)
+| step | kind | do |
+| out | flow | dever.net.connections(listener) |

@@ -1,0 +1,8 @@
+{
+  "name": "@dever/component",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "exports": "./dever_component.mjs",
+  "dependencies": {"jsonc-parser": "3.3.1", "decimal.js": "10.6.0"}
+}

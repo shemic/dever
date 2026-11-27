@@ -1,0 +1,33 @@
+flow generate(size: Int) (out: Secret)
+| step | kind | do |
+| out | flow | dever.crypto.token(size) |
+
+flow sign(size: Int, message: Bytes) (out: Bytes)
+| step | kind | do |
+| key | flow | generate(size) |
+| out | calc | dever.crypto.hmacSha256(key, message) |
+
+flow spawned(size: Int) (out: Secret)
+| step | kind | do |
+| task | calc | run(generate(size)) |
+| out | calc | wait(task) |
+
+type Attempt { Ready(value: Secret), error Failed(value: dever.crypto.TokenResult) }
+
+rule accepted(value: Attempt) (out: Bool) recover("report whether token length was accepted")
+| value | out |
+| Ready(secret) | true |
+| Failed(error) | false |
+
+flow captured(size: Int) (out: Bool)
+| step | kind | do |
+| value: Attempt | flow | result(generate(size)) |
+| out | rule | accepted(value) |
+
+flow invoke(size: Int, create: handler(bytes: Int) (value: Secret)) (out: Secret)
+| step | kind | do |
+| out | calc | create(size) |
+
+flow handled(size: Int) (out: Secret)
+| step | kind | do |
+| out | flow | invoke(size, dever.crypto.token) |

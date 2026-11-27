@@ -1,0 +1,16 @@
+type Event {
+  event: Text
+  data: Text
+  id: Text?
+  retry_ms: Int?
+}
+
+flow start(reply: dever.system.HttpReply, headers: List<dever.http.Header>) () {
+  result = dever.system.sseStart(reply, headers)
+  dever.io.wrote(result)
+}
+
+flow send(reply: dever.system.HttpReply, event: Event) () {
+  result = dever.system.sseSend(reply, event)
+  dever.io.wrote(result)
+}

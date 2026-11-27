@@ -1,0 +1,9 @@
+loop think(question: Text, max_rounds: Int >= 1 and <= 10) (state: State)
+index in range(0, max_rounds) {
+  foldUntil(current = app.start(question), app.step(index, current))
+}
+
+loop executeTools(calls: List<ToolCall>, messages: List<Message>) (next: List<Message>)
+call in calls {
+  fold(current = messages, app.executeTool(call, current))
+}

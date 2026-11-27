@@ -1,0 +1,9 @@
+loop select(values: List<Text>) (selected: List<Text>)
+value in values {
+  fold(kept = [], app.checkOne(value, kept))
+}
+
+loop find(values: List<Text>) (found: Text?)
+value in values {
+  foldUntil(previous = null, app.findOne(value))
+}

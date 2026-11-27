@@ -1,0 +1,29 @@
+use dever_runtime::{Bytes, value::secret::Secret, wire::json::Json};
+let decode = |text: &str| -> Bytes {
+    (0..text.len()).step_by(2).map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap()).collect::<Vec<_>>().into()
+};
+let abc = Bytes::from_static(b"abc");
+let digest = @hash@(&abc);
+assert_eq!(digest, decode("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+let key = Secret::from_input(vec![0x0b; 20]);
+let signature = @sign@(&key, &Bytes::from_static(b"Hi There"));
+assert_eq!(signature, decode("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+assert!(@present@(Some(&key)));
+assert!(!@present@(None));
+assert!(@required@(None).is_err());
+let retained = @required@(Some(key.clone())).unwrap();
+assert_eq!(@sign@(&retained, &Bytes::from_static(b"Hi There")), signature);
+assert_eq!(format!("{key:?}"), "Secret([REDACTED])");
+let value = Json::from_text(r#"{"key":"test-marker","count":1}"#.into()).unwrap();
+assert!(matches!(@read@(&value), @Parsed@::Ready(_)));
+let value = Json::from_text(r#"{"key":"test-marker","count":"do-not-echo-this"}"#.into()).unwrap();
+let result = @read@(&value);
+let message = format!("{result:?}");
+assert!(message.contains("line") && message.contains("column"));
+assert!(!message.contains("test-marker") && !message.contains("do-not-echo-this"));
+@allocation_counter@
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+assert!(@equal@(&signature, std::hint::black_box(&signature)));
+assert!(!@equal@(&signature, &abc));
+assert!(@equal@(&Bytes::new(), &Bytes::new()));
+assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 0);

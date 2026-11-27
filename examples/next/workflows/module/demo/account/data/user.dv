@@ -1,0 +1,4 @@
+global type User {
+  uuid: Uuid generated unique
+  active: Bool default true
+}

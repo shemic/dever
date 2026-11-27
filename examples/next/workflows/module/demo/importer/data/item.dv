@@ -1,0 +1,4 @@
+type Item {
+  code: Text(1, 40) unique
+  title: Text(1, 120)
+}

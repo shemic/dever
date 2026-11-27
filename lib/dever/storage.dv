@@ -1,0 +1,12 @@
+type PutResult { Stored(key: Uuid), error Failed(message: Text) }
+
+flow put(upload: Upload) (key: Uuid) {
+  stored = dever.system.uploadPut(upload)
+  key = value(stored)
+}
+
+rule value(result: PutResult) (out: Uuid)
+result {
+  Stored(key) => key
+  Failed(message) => fail(PutResult.Failed(message))
+}

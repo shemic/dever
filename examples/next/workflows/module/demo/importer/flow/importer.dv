@@ -1,0 +1,13 @@
+type Row {
+  code: Text
+  title: Text
+}
+
+type Request {
+  key: Text
+  rows: List<Row>
+}
+
+transaction flow submit(input: Request) (task_id: Id) {
+  task_id = enqueue(job.importRows, input, input.key)
+}

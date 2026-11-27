@@ -1,0 +1,148 @@
+//! 独立权限查询对端；复用官方 SQLite 资源模块，不链接 Dever 运行库。
+mod sqlite_resource;
+use deadpool_sqlite::{Pool, rusqlite::Connection};
+use sqlite_resource::{Lease, Result, Work, pool};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const ROLE: &str = "SELECT EXISTS(SELECT 1 FROM _dever_user_role u JOIN _dever_role r ON r.site=u.site AND r.id=u.role_id WHERE u.site=$1 AND u.user_id=$2 AND r.enabled=TRUE AND (r.all_permissions=TRUE OR EXISTS(SELECT 1 FROM _dever_role_permission g WHERE g.site=r.site AND g.role_id=r.id AND g.permission_key=$3)))";
+const LOCAL: &str = "SELECT EXISTS(SELECT 1 FROM _dever_user_role u JOIN _dever_role r ON r.site=u.site AND r.id=u.role_id WHERE u.site=$1 AND u.user_id=$2 AND r.enabled=TRUE AND (r.all_permissions=TRUE OR EXISTS(SELECT 1 FROM _dever_role_permission g WHERE g.site=r.site AND g.role_id=r.id AND g.permission_key=$3)) AND EXISTS(SELECT 1 FROM _dever_permission p WHERE p.site=u.site AND p.key=$3 AND p.active=TRUE))";
+const CAPABILITY: &str = "capability:content.article.admin.00000000-0000-0000-0000-00000000002a";
+
+fn prepare(path: &Path) -> Result<()> {
+    drop(
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)?,
+    );
+    let connection = Connection::open(path)?;
+    connection.execute_batch(
+        "CREATE TABLE _dever_permission(key TEXT PRIMARY KEY,site TEXT NOT NULL,component TEXT NOT NULL,domain TEXT NOT NULL,action TEXT NOT NULL,active BOOLEAN NOT NULL CHECK(active IN (0,1)),method TEXT NOT NULL,kind TEXT NOT NULL);
+         CREATE TABLE _dever_role(site TEXT NOT NULL,id TEXT NOT NULL,name TEXT NOT NULL,all_permissions BOOLEAN NOT NULL CHECK(all_permissions IN (0,1)),enabled BOOLEAN NOT NULL CHECK(enabled IN (0,1)),protected BOOLEAN NOT NULL CHECK(protected IN (0,1)),PRIMARY KEY(site,id));
+         CREATE TABLE _dever_user_role(site TEXT NOT NULL,user_id INTEGER NOT NULL CHECK(user_id>0),role_id TEXT NOT NULL,PRIMARY KEY(site,user_id,role_id),FOREIGN KEY(site,role_id) REFERENCES _dever_role(site,id) ON DELETE CASCADE);
+         CREATE TABLE _dever_role_permission(site TEXT NOT NULL,role_id TEXT NOT NULL,permission_key TEXT NOT NULL,PRIMARY KEY(site,role_id,permission_key),FOREIGN KEY(site,role_id) REFERENCES _dever_role(site,id) ON DELETE CASCADE);
+         CREATE TABLE _dever_tenant_component(tenant INTEGER NOT NULL,component TEXT NOT NULL,enabled BOOLEAN NOT NULL,PRIMARY KEY(tenant,component));
+         CREATE TABLE _dever_auth_capability(key TEXT PRIMARY KEY,component TEXT NOT NULL,domain TEXT NOT NULL,site TEXT NOT NULL,action TEXT NOT NULL,active BOOLEAN NOT NULL);
+         INSERT INTO _dever_permission VALUES ('content.article.admin.read','admin','content','article','read',TRUE,'GET','http');
+         INSERT INTO _dever_tenant_component VALUES (1,'content',TRUE);
+         INSERT INTO _dever_auth_capability VALUES ('capability:content.article.admin.00000000-0000-0000-0000-00000000002a','content','article','admin','00000000-0000-0000-0000-00000000002a',TRUE);
+         INSERT INTO _dever_role VALUES ('admin','owner','Owner',TRUE,TRUE,TRUE);
+         INSERT INTO _dever_user_role VALUES ('admin',7,'owner');",
+    )?;
+    Ok(())
+}
+
+async fn authorize(
+    work: &Work,
+    lease: &mut Option<Lease>,
+    catalog: Option<&Pool>,
+    user: i64,
+) -> Result<bool> {
+    let sql = if let Some(catalog) = catalog {
+        let mut catalog_lease = Some(Lease {
+            object: Some(catalog.get().await?),
+            reusable: true,
+        });
+        let exists = work.call(&mut catalog_lease, Duration::from_secs(2), |connection| {
+            Ok(connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM _dever_permission WHERE site=$1 AND key=$2 AND active=TRUE)")?
+                .query_row(["admin", "content.article.admin.read"], |row| row.get::<_,bool>(0))?)
+        }).await?;
+        if !exists {
+            return Ok(false);
+        }
+        ROLE
+    } else {
+        LOCAL
+    };
+    work.call(lease, Duration::from_secs(2), move |connection| {
+        Ok(connection.prepare_cached(sql)?.query_row(
+            deadpool_sqlite::rusqlite::params!["admin", user, "content.article.admin.read"],
+            |row| row.get(0),
+        )?)
+    })
+    .await
+}
+
+async fn authorize_tenant(
+    work: &Work, lease: &mut Option<Lease>, catalog: &Pool, user: i64, key: &'static str,
+) -> Result<bool> {
+    let mut control = Some(Lease { object: Some(catalog.get().await?), reusable: true });
+    if key.starts_with("capability:") {
+        use deadpool_sqlite::rusqlite::OptionalExtension;
+        let permission = work.call(lease, Duration::from_secs(2), move |connection| {
+            Ok(connection.prepare_cached("SELECT c.component,EXISTS(SELECT 1 FROM _dever_user_role u JOIN _dever_role r ON r.site=u.site AND r.id=u.role_id WHERE u.site=$1 AND (r.all_permissions=TRUE OR EXISTS(SELECT 1 FROM _dever_role_permission g WHERE g.site=r.site AND g.role_id=r.id AND g.permission_key=$2)) AND u.user_id=$3 AND r.enabled=TRUE) FROM _dever_auth_capability c WHERE c.site=$1 AND c.key=$2 AND c.active=TRUE")?
+                .query_row(deadpool_sqlite::rusqlite::params!["admin",key,user], |row| Ok((row.get::<_,String>(0)?, row.get::<_,bool>(1)?))).optional()?)
+        }).await?;
+        let Some((component, allowed)) = permission else { return Ok(false) };
+        let enabled = work.call(&mut control, Duration::from_secs(2), move |connection| {
+            Ok(connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM _dever_tenant_component WHERE tenant=$1 AND component=$2 AND enabled=TRUE)")?
+                .query_row(deadpool_sqlite::rusqlite::params![1,component], |row| row.get::<_,bool>(0))?)
+        }).await?;
+        return Ok(enabled && allowed);
+    } else {
+        let enabled = work.call(&mut control, Duration::from_secs(2), move |connection| {
+            Ok(connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM _dever_permission p WHERE site=$1 AND key=$2 AND active=TRUE AND EXISTS(SELECT 1 FROM _dever_tenant_component c WHERE c.tenant=$3 AND c.component=p.component AND c.enabled=TRUE))")?
+                .query_row(deadpool_sqlite::rusqlite::params!["admin", key, 1], |row| row.get::<_,bool>(0))?)
+        }).await?;
+        if !enabled { return Ok(false) }
+    }
+    work.call(lease, Duration::from_secs(2), move |connection| {
+        Ok(connection.prepare_cached(ROLE)?.query_row(
+            deadpool_sqlite::rusqlite::params!["admin",user,key], |row| row.get(0))?)
+    }).await
+}
+
+async fn measure(first: &str, second: &str, tenant: bool) -> Result<()> {
+    let database = pool(first, 1).await?;
+    let separate = pool(second, 1).await?;
+    let work = Work::new();
+    println!("case,sample,iterations,elapsed_ns,allowed");
+    let cases = if tenant { [("tenant",Some(&separate)), ("capability",Some(&separate))] }
+        else { [("same",None), ("separate",Some(&separate))] };
+    for (name, catalog) in cases {
+        for (user, expected) in [(7, true), (8, false)] {
+            let mut lease = Some(Lease {
+                object: Some(database.get().await?),
+                reusable: true,
+            });
+            for sample in -1..7 {
+                let started = Instant::now();
+                let mut allowed = 0;
+                for _ in 0..256 {
+                    let result = if tenant {
+                        let key = if name == "tenant" { "content.article.admin.read" } else { CAPABILITY };
+                        authorize_tenant(&work, &mut lease, &separate, user, key).await?
+                    } else { authorize(&work, &mut lease, catalog, user).await? };
+                    assert_eq!(result, expected);
+                    allowed += usize::from(result);
+                }
+                println!(
+                    "{name}_{expected},{sample},256,{},{}",
+                    started.elapsed().as_nanos(),
+                    allowed
+                );
+            }
+        }
+    }
+    work.finish().await?;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let directory = std::env::args()
+        .nth(1)
+        .ok_or("provide a new fixture directory")?;
+    let directory = Path::new(&directory);
+    std::fs::create_dir(directory)?;
+    let first = directory.join("roles.sqlite");
+    let second = directory.join("catalog.sqlite");
+    prepare(&first)?;
+    prepare(&second)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?
+        .block_on(measure(first.to_str().unwrap(), second.to_str().unwrap(), std::env::args().nth(2).as_deref()==Some("--tenant")))
+}

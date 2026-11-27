@@ -1,0 +1,15 @@
+type Output { code: Int, stdout: Bytes, stderr: Bytes }
+type Error { error Failed(message: Text) }
+
+type ArgumentsResult { Read(values: List<Text>), error Failed(message: Text) }
+
+rule argumentsValue(result: ArgumentsResult) (values: List<Text>)
+result {
+  Read(values) => values
+  Failed(message) => fail(ArgumentsResult.Failed(message))
+}
+
+flow arguments() (values: List<Text>) {
+  result = dever.system.processArguments()
+  values = argumentsValue(result)
+}

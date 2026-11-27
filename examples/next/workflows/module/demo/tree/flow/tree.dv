@@ -1,0 +1,33 @@
+type Node {
+  id: Int
+  name: Text
+  children: List<Int>
+}
+
+type Cursor {
+  nodes: Map<Int, Node>
+  pending: List<Int>
+  position: Int
+  seen: Map<Int, Bool>
+}
+
+start(nodes: List<Node>, root: Int) (cursor: Cursor) {
+  cursor = Cursor { nodes = app.indexNodes(nodes), pending = [root], position = 0, seen = put({}, root, true) }
+}
+
+nextNode(cursor: Cursor) (step: Walk<Node, Cursor>) {
+  step = app.visit(get(cursor.pending, cursor.position), cursor)
+}
+
+expand(node_id: Int, cursor: Cursor) (step: Walk<Node, Cursor>) {
+  node = get(cursor.nodes, node_id)
+  check node != null else Invalid
+  next = cursor
+  next.position = next.position + 1
+  next = app.enqueueChildren(node.children, next)
+  step = Next(node, next)
+}
+
+enqueueChild(child: Int, cursor: Cursor) (next: Cursor) {
+  next = app.enqueue(get(cursor.seen, child) != null, child, cursor)
+}

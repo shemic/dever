@@ -1,0 +1,14 @@
+flow printLine(text: Text) ()
+| step | kind | do |
+| - | flow | dever.io.println(text) |
+
+flow offload(text: Text) ()
+| step | kind | do |
+| - | calc | blocking(printLine(text)) |
+
+flow spawned(text: Text) ()
+| step | kind | do |
+| task | calc | run(printLine(text)) |
+| - | calc | wait(task) |
+
+cmd line = printLine

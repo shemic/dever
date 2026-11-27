@@ -1,0 +1,338 @@
+//! 独立分页、游标和批量关系参考；不链接 Dever，复用同一 SQLite 资源责任。
+#[cfg(feature = "read-boundary")]
+mod boundary;
+mod sqlite_resource;
+#[cfg(feature = "read-boundary")]
+use boundary::{decode, encode};
+use deadpool_sqlite::rusqlite::{self, Row, params};
+use serde::{Deserialize, Serialize};
+#[cfg(not(feature = "read-boundary"))]
+use serde_json::{from_str as decode, to_string as encode};
+use sqlite_resource::{Lease, Result, Work, pool};
+use std::{collections::HashMap, time::Duration};
+const TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_PAGE: i64 = 1024;
+
+#[derive(Clone, Copy)]
+struct Moment(i64);
+impl Serialize for Moment {
+    fn serialize<S: serde::Serializer>(&self, output: S) -> std::result::Result<S::Ok, S::Error> {
+        let value = chrono::DateTime::from_timestamp_millis(self.0)
+            .ok_or_else(|| serde::ser::Error::custom("timestamp out of range"))?;
+        let pattern = if self.0 % 1000 == 0 {
+            "%Y-%m-%dT%H:%M:%SZ"
+        } else {
+            "%Y-%m-%dT%H:%M:%S%.3fZ"
+        };
+        output.collect_str(&value.format(pattern))
+    }
+}
+impl<'de> Deserialize<'de> for Moment {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let value = String::deserialize(input)?;
+        let parsed =
+            chrono::DateTime::parse_from_rfc3339(&value).map_err(serde::de::Error::custom)?;
+        #[cfg(feature = "read-boundary")]
+        boundary::moment(&value, parsed).map_err(serde::de::Error::custom)?;
+        Ok(Moment(parsed.timestamp_millis()))
+    }
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Article {
+    id: i64,
+    created_at: Moment,
+    number: i64,
+    title: String,
+    #[cfg_attr(feature = "read-boundary", serde(default))]
+    amount: i64,
+    note: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageInput {
+    page: i64,
+    size: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CursorInput {
+    #[cfg_attr(
+        feature = "read-boundary",
+        serde(default, deserialize_with = "boundary::after")
+    )]
+    after: Option<Article>,
+    size: i64,
+}
+#[derive(Serialize)]
+struct Page<T> {
+    items: Vec<T>,
+    page: i64,
+    size: i64,
+    total: i64,
+    pages: i64,
+}
+#[derive(Serialize)]
+struct Cursor {
+    items: Vec<Article>,
+    next: Option<Article>,
+    has_more: bool,
+}
+#[derive(Serialize)]
+struct Post {
+    id: i64,
+    created_at: Moment,
+    title: String,
+    author_id: i64,
+    note: Option<String>,
+}
+#[derive(Serialize)]
+struct Author {
+    id: i64,
+    created_at: Moment,
+    name: String,
+    note: Option<String>,
+    posts: Vec<Post>,
+}
+fn article(row: &Row<'_>) -> rusqlite::Result<Article> {
+    Ok(Article {
+        id: row.get(0)?,
+        created_at: Moment(row.get(1)?),
+        number: row.get(2)?,
+        title: row.get(3)?,
+        amount: row.get(4)?,
+        note: row.get(5)?,
+    })
+}
+fn page_offset(input: &PageInput) -> Result<i64> {
+    if input.page < 1 || !(1..=MAX_PAGE).contains(&input.size) {
+        return Err("invalid page or size".into());
+    }
+    input
+        .page
+        .checked_sub(1)
+        .and_then(|page| page.checked_mul(input.size))
+        .ok_or_else(|| "page offset overflow".into())
+}
+async fn page(work: &Work, lease: &mut Option<Lease>, input: PageInput) -> Result<Page<Article>> {
+    let offset = page_offset(&input)?;
+    let total: i64 = work
+        .call(lease, TIMEOUT, |db| {
+            Ok(db
+                .prepare_cached("SELECT COUNT(*) FROM benchmark_article")?
+                .query_row([], |row| row.get(0))?)
+        })
+        .await?;
+    let size = input.size;
+    let items = work.call(lease, TIMEOUT, move |db| {
+        Ok(db.prepare_cached("SELECT id,created_at,number,title,amount,note FROM benchmark_article ORDER BY number ASC,id ASC LIMIT ?1 OFFSET ?2")?
+            .query_map(params![size, offset], article)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await?;
+    Ok(Page {
+        items,
+        page: input.page,
+        size,
+        total,
+        pages: total / size + i64::from(total % size != 0),
+    })
+}
+async fn cursor(work: &Work, lease: &mut Option<Lease>, input: CursorInput) -> Result<Cursor> {
+    if !(1..=MAX_PAGE).contains(&input.size) {
+        return Err("invalid cursor size".into());
+    }
+    if input.after.as_ref().is_some_and(|row| row.id <= 0) {
+        return Err("invalid cursor record".into());
+    }
+    let size = input.size;
+    let mut items = work.call(lease, TIMEOUT, move |db| {
+        let rows = match input.after {
+            Some(after) => db.prepare_cached("SELECT id,created_at,number,title,amount,note FROM benchmark_article WHERE (number > ?1 OR (number = ?1 AND id > ?2)) ORDER BY number ASC,id ASC LIMIT ?3")?
+                .query_map(params![after.number, after.id, size + 1], article)?.collect::<rusqlite::Result<Vec<_>>>()?,
+            None => db.prepare_cached("SELECT id,created_at,number,title,amount,note FROM benchmark_article ORDER BY number ASC,id ASC LIMIT ?1")?
+                .query_map([size + 1], article)?.collect::<rusqlite::Result<Vec<_>>>()?,
+        };
+        Ok(rows)
+    }).await?;
+    let has_more = items.len() > size as usize;
+    if has_more {
+        items.pop();
+    }
+    let next = if has_more {
+        items.last().cloned()
+    } else {
+        None
+    };
+    Ok(Cursor {
+        items,
+        next,
+        has_more,
+    })
+}
+async fn relations(
+    work: &Work,
+    lease: &mut Option<Lease>,
+    input: PageInput,
+) -> Result<Page<Author>> {
+    let offset = page_offset(&input)?;
+    let total: i64 = work
+        .call(lease, TIMEOUT, |db| {
+            Ok(db
+                .prepare_cached("SELECT COUNT(*) FROM benchmark_read_author")?
+                .query_row([], |row| row.get(0))?)
+        })
+        .await?;
+    let size = input.size;
+    let mut items = work.call(lease, TIMEOUT, move |db| {
+        Ok(db.prepare_cached("SELECT id,created_at,name,note FROM benchmark_read_author ORDER BY id ASC LIMIT ?1 OFFSET ?2")?
+            .query_map(params![size, offset], |row| Ok(Author { id: row.get(0)?, created_at: Moment(row.get(1)?),
+                name: row.get(2)?, note: row.get(3)?, posts: Vec::new() }))?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await?;
+    let mut ids: Vec<_> = items.iter().map(|row| row.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut related: HashMap<i64, Vec<Post>> = HashMap::with_capacity(ids.len());
+    if !ids.is_empty() {
+        let placeholders = (1..=ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT id,created_at,title,author_id,note FROM (SELECT *,ROW_NUMBER() OVER(PARTITION BY author_id ORDER BY id DESC) AS __dever_rank FROM benchmark_read_post WHERE author_id IN ({placeholders})) AS related WHERE __dever_rank <= {} ORDER BY id DESC",
+            MAX_PAGE + 1
+        );
+        let values = work
+            .call(lease, TIMEOUT, move |db| {
+                Ok(db
+                    .prepare_cached(&sql)?
+                    .query_map(rusqlite::params_from_iter(ids), |row| {
+                        Ok(Post {
+                            id: row.get(0)?,
+                            created_at: Moment(row.get(1)?),
+                            title: row.get(2)?,
+                            author_id: row.get(3)?,
+                            note: row.get(4)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await?;
+        for value in values {
+            let group = related.entry(value.author_id).or_default();
+            group.push(value);
+            if group.len() > MAX_PAGE as usize {
+                return Err("relation exceeds max_page_size".into());
+            }
+        }
+    }
+    for row in &mut items {
+        row.posts = related.remove(&row.id).unwrap_or_default();
+    }
+    Ok(Page {
+        items,
+        page: input.page,
+        size,
+        total,
+        pages: total / size + i64::from(total % size != 0),
+    })
+}
+async fn execute(path: &str, operation: &str, input: &str) -> Result<String> {
+    enum Input {
+        Page(PageInput),
+        Cursor(CursorInput),
+        Relations(PageInput),
+    }
+    let input = match operation {
+        "page" => Input::Page(decode(input)?),
+        "cursor" => Input::Cursor(decode(input)?),
+        "relations" => Input::Relations(decode(input)?),
+        _ => return Err("unknown read operation".into()),
+    };
+    let pool = pool(path, 1).await?;
+    let work = Work::new();
+    let mut lease = Some(Lease {
+        object: Some(pool.get().await?),
+        reusable: true,
+    });
+    let result = async {
+        #[cfg(feature = "read-boundary")]
+        boundary::verify(&work, &mut lease).await?;
+        Ok(match input {
+            Input::Page(input) => encode(&page(&work, &mut lease, input).await?)?,
+            Input::Cursor(input) => encode(&cursor(&work, &mut lease, input).await?)?,
+            Input::Relations(input) => encode(&relations(&work, &mut lease, input).await?)?,
+        })
+    }
+    .await;
+    drop(lease);
+    let cleanup = work.finish().await;
+    drop(pool);
+    match (result, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(primary), Err(cleanup)) => {
+            eprintln!("cleanup: {cleanup}");
+            Err(primary)
+        }
+    }
+}
+fn plans(path: &str) -> Result<()> {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let prefix = "SELECT id,created_at,number,title,amount,note FROM benchmark_article";
+    let cases = [
+        (
+            "flag_or",
+            format!(
+                "{prefix} WHERE (?1 = 0 OR (number > ?2 OR (number = ?2 AND id > ?3))) ORDER BY number ASC,id ASC LIMIT ?4"
+            ),
+            vec![1i64, 196605, 65535, 2],
+        ),
+        (
+            "lexicographic",
+            format!(
+                "{prefix} WHERE (number > ?1 OR (number = ?1 AND id > ?2)) ORDER BY number ASC,id ASC LIMIT ?3"
+            ),
+            vec![196605, 65535, 2],
+        ),
+        (
+            "tuple",
+            format!("{prefix} WHERE (number,id) > (?1,?2) ORDER BY number ASC,id ASC LIMIT ?3"),
+            vec![196605, 65535, 2],
+        ),
+    ];
+    let mut report = Vec::new();
+    for (case, sql, parameters) in cases {
+        let steps = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+            .query_map(rusqlite::params_from_iter(parameters), |row| {
+                row.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        report.push(serde_json::json!({"case":case,"sql":sql,"plan":steps}));
+    }
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
+}
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().collect();
+    if args[1] == "--sqlite-version" {
+        println!("{}", rusqlite::version());
+        return Ok(());
+    }
+    if args[1] == "--plans" {
+        return plans(&args[2]);
+    }
+    #[cfg(feature = "read-boundary")]
+    if args[1] == "--self-test" {
+        return boundary::self_test();
+    }
+    #[cfg(feature = "read-boundary")]
+    let (path, operation, input) = boundary::command(&args)?;
+    #[cfg(not(feature = "read-boundary"))]
+    let (path, operation, input) = (&args[1], args[2].as_str(), args[3].as_str());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    println!("{}", runtime.block_on(execute(&path, operation, input))?);
+    Ok(())
+}

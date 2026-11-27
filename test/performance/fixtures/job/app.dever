@@ -1,0 +1,21 @@
+type Payload { name: Text, amount: Int }
+
+flow submit(input: Payload, key: Text) (id: Id)
+| step | kind | do |
+| id | calc | enqueue(job.publish, input, key) |
+
+type Submission { key: Text, payload: Payload }
+
+loop submissions(inputs: List<Payload>) (result: List<Submission>)
+| each input in inputs | result |
+| result | list Submission { key = input.name, payload = input } |
+
+flow submitAll(inputs: List<Payload>) (ids: List<Id>)
+| step | kind | do |
+| ids | calc | enqueueMany(job.publish, submissions(inputs)) |
+
+flow apply(input: Payload) ()
+| step | kind | do |
+| amount | calc | input.amount * 3 + 7 |
+| saved | data | data.create({ name = input.name, amount = amount }) |
+| - | check | saved.amount >= 0 else Conflict |

@@ -1,0 +1,16 @@
+type Error { error Invalid, error Unauthorized, error Forbidden, error NotFound, error Conflict, error TooManyRequests }
+
+type SameSite { Strict, Lax, None }
+
+type CookieOptions {
+  path: Text
+  domain: Text?
+  same_site: SameSite
+  secure: Bool
+  http_only: Bool
+  max_age: Int?
+}
+
+secureCookieOptions() (options: CookieOptions) {
+  options = CookieOptions { path = "/", domain = null, same_site = SameSite.Lax, secure = true, http_only = true, max_age = null }
+}

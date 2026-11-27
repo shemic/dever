@@ -1,0 +1,14 @@
+scenarios() () {
+  empty = app.play([])
+  assertEq(empty.stage, app.Stage.Locked)
+  locked = app.play([app.Action.Open])
+  assertEq(locked.stage, app.Stage.Locked)
+  searched = app.play([app.Action.Search, app.Action.Search])
+  assertEq(searched.stage, app.Stage.KeyFound)
+  won = app.play([app.Action.Look, app.Action.Search, app.Action.Open, app.Action.Quit])
+  assertEq(won.stage, app.Stage.Won)
+  quit = app.play([app.Action.Quit, app.Action.Search, app.Action.Open])
+  assertEq(quit.stage, app.Stage.GaveUp)
+  ended = app.step(app.Stage.Won, app.Action.Quit)
+  assertEq(ended.stage, app.Stage.Won)
+}

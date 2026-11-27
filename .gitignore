@@ -1,0 +1,15 @@
+target/
+**/module/*/front/dist/
+core.[0-9]*
+/build/documentation-*/
+**/config/setting.json
+/.release-key.*/
+/.agents/
+/.codex/
+**/__pycache__/
+**/*.pyc
+
+node_modules/
+
+/sdk/python/*.egg-info/
+/sdk/python/build/

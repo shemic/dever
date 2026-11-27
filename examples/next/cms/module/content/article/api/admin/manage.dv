@@ -1,0 +1,17 @@
+post create = app.create
+
+put edit = app.edit
+
+post publish = app.publish
+
+post unpublish = app.unpublish
+
+delete remove = app.remove
+
+get list = app.list
+
+post createCategory = app.createCategory
+
+put assignCategory = app.assignCategory
+
+post moderate = app.moderate

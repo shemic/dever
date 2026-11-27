@@ -1,0 +1,23 @@
+type Notice {
+  key: Uuid
+  receipt: Text
+}
+
+flow pay(order_id: data.id) () {
+  user_id = demo.account.userId()
+  order = data.first(id == order_id and owner_id == user_id and status == Pending)
+  check order != null else Conflict
+  receipt = port.pay(order.uuid, order.amount)
+  app.markPaid(order, receipt)
+}
+
+transaction flow markPaid(order: data.Order, receipt: Text) () {
+  user_id = demo.account.userId()
+  changed = data.update({ where = id == order.id and owner_id == user_id and status == Pending and amount == order.amount }, { status = Paid, receipt = receipt })
+  check changed == 1 else Conflict
+  enqueue(job.notifyPaid, Notice { key = order.uuid, receipt = receipt }, uuid.toText(order.uuid))
+}
+
+flow notifyPaid(input: Notice) () {
+  port.notify(input.key, input.receipt)
+}

@@ -1,0 +1,1 @@
+type Queue { name: Text, amount: Int }

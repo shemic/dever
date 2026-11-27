@@ -1,0 +1,67 @@
+long cmd integer = app.integer
+
+long cmd continuous_integer = app.continuousInteger
+
+long cmd float = app.float
+
+long cmd continuous_float = app.continuousFloat
+
+long cmd list = app.list
+
+long cmd continuous_list = app.continuousList
+
+long cmd map = app.map
+
+long cmd continuous_map = app.continuousMap
+
+long cmd list_read = app.listRead
+
+long cmd continuous_list_read = app.continuousListRead
+
+long cmd map_read = app.mapRead
+
+long cmd continuous_map_read = app.continuousMapRead
+
+long cmd list_record = app.listRecord
+
+long cmd continuous_list_record = app.continuousListRecord
+
+long cmd list_record_read = app.listRecordRead
+
+long cmd continuous_list_record_read = app.continuousListRecordRead
+
+long cmd call_read = app.callRead
+
+long cmd continuous_call_read = app.continuousCallRead
+
+long cmd record_update = app.recordUpdate
+
+long cmd continuous_record_update = app.continuousRecordUpdate
+
+long cmd record_inspect = app.recordInspect
+
+long cmd continuous_record_inspect = app.continuousRecordInspect
+
+long cmd map_lookup = app.mapLookup
+
+long cmd continuous_map_lookup = app.continuousMapLookup
+
+long cmd map_text_lookup = app.mapTextLookup
+
+long cmd continuous_map_text_lookup = app.continuousMapTextLookup
+
+long cmd text_equal = app.textEqual
+
+long cmd continuous_text_equal = app.continuousTextEqual
+
+long cmd text_contains = app.textContains
+
+long cmd continuous_text_contains = app.continuousTextContains
+
+long cmd bytes_concat = app.bytesConcat
+
+long cmd continuous_bytes_concat = app.continuousBytesConcat
+
+long cmd text_concat = app.textConcat
+
+long cmd continuous_text_concat = app.continuousTextConcat

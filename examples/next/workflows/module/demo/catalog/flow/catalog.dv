@@ -1,0 +1,28 @@
+type Title {
+  title: Text
+}
+
+type Item {
+  id: data.item.id
+  title: Text
+  category: Text?
+}
+
+type Page {
+  items: List<Item>
+  total: Int
+}
+
+type Error {
+  error CategoryNotLoaded
+}
+
+flow list(page: Int >= 1) (result: Page) {
+  found = data.item.page(order = id.asc, with = [category], page = page, size = 20)
+  items = app.summaries(found.items)
+  result = Page { items = items, total = found.total }
+}
+
+flow titles(limit: Int >= 1 and <= 100) (rows: List<Title>) {
+  rows = data.item.titles(limit)
+}

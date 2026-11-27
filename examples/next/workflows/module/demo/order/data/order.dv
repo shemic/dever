@@ -1,0 +1,12 @@
+type Status {
+  Pending
+  Paid
+}
+
+type Order {
+  uuid: Uuid generated unique
+  private owner owner_id: demo.account.data.user.id = dever.auth.userId()
+  amount: Decimal(12, 2)
+  status: Status default Pending
+  receipt: Text?
+}

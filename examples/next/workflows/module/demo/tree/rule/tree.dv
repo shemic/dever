@@ -1,0 +1,16 @@
+rule visit(node_id: Int?, cursor: Cursor) (step: Walk<Node, Cursor>)
+node_id {
+  null => Done
+  other => app.expand(node_id, cursor)
+}
+
+rule enqueue(seen: Bool, child: Int, cursor: Cursor) (next: Cursor)
+seen {
+  true => cursor
+  false => Cursor {
+    nodes = cursor.nodes
+    pending = append(cursor.pending, child)
+    position = cursor.position
+    seen = put(cursor.seen, child, true)
+  }
+}

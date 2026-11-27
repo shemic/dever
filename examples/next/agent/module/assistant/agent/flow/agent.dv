@@ -1,0 +1,73 @@
+type ToolName {
+  Add
+  Multiply
+}
+
+type Arguments {
+  a: Int >= -1000000 and <= 1000000
+  b: Int >= -1000000 and <= 1000000
+}
+
+type ToolCall {
+  name: ToolName
+  arguments: Arguments
+}
+
+type Message {
+  role: Text
+  content: Text
+  calls: List<ToolCall>
+  tool_name: ToolName?
+}
+
+type Turn {
+  content: Text
+  calls: List<ToolCall>
+}
+
+type State {
+  messages: List<Message>
+  answer: Text?
+  rounds: Int
+}
+
+type Reply {
+  answer: Text
+  rounds: Int
+}
+
+type Problem {
+  error BudgetExceeded
+}
+
+flow ask(question: Text, max_rounds: Int >= 1 and <= 10) (reply: Reply) {
+  state = app.think(question, max_rounds)
+  answer = state.answer
+  check answer != null else Problem.BudgetExceeded
+  reply = Reply { answer = answer, rounds = state.rounds }
+}
+
+flow step(index: Int, current: State) (acc: State, stop: Bool) {
+  turn = port.chat(current.messages)
+  messages = append(current.messages, Message { role = "assistant", content = turn.content, calls = turn.calls, tool_name = null })
+  stop = length(turn.calls) == 0
+  acc = app.respond(stop, turn, messages, index + 1)
+}
+
+start(question: Text) (state: State) {
+  state = State {
+    messages = [Message {
+      role = "system"
+      content = "你是计算助手。加法和乘法必须调用工具，用工具结果继续任务，完成后给出简短中文答案。"
+      calls = []
+      tool_name = null
+    }, Message { role = "user", content = question, calls = [], tool_name = null }]
+    answer = null
+    rounds = 0
+  }
+}
+
+executeTool(call: ToolCall, messages: List<Message>) (next: List<Message>) {
+  value = app.calculate(call.name, call.arguments)
+  next = append(messages, Message { role = "tool", content = int.toText(value), calls = [], tool_name = call.name })
+}

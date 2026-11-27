@@ -1,0 +1,31 @@
+use dever_runtime::{net, task, Bytes};
+task::run(true, 8, async |scope| {
+    for host in ["127.0.0.1", "localhost"] {
+        for size in [0, 1, 100_000] {
+            let payload = Bytes::from(vec![42; size]);
+            assert_eq!(@roundTrip@(scope, host, payload).await.unwrap(), size as i64);
+        }
+    }
+    let listener = net::listen("127.0.0.1", 0, scope).await.unwrap();
+    let client = @dialTimed@("127.0.0.1", listener.port().unwrap(), 1000).await.unwrap();
+    let incoming = @incoming@(&listener);
+    let server = match incoming.next().await.unwrap().unwrap() {
+        @ConnectResult@::Connected(socket) => socket,
+        other => panic!("expected real connection: {other:?}"),
+    };
+    incoming.close();
+    @setTimeout@(&server, 10).unwrap();
+    assert!(@readSome@(&server, 1).await.is_err());
+    client.write(b"x").await.unwrap();
+    assert!(matches!(@readSome@(&server, 1).await.unwrap(), @ReadState@::Read(bytes) if bytes.as_ref() == b"x"));
+    client.close().unwrap();
+    assert!(matches!(@readSome@(&server, 1).await.unwrap(), @ReadState@::End));
+    server.close().unwrap();
+    assert!(@readSome@(&server, 1).await.is_err());
+    assert!(listener.port().is_ok(), "short-circuit stream retains the external listener");
+    listener.close().unwrap();
+    assert!(@allSockets@(&@incoming@(&listener)).await.is_err());
+    assert!(@dialTimed@("localhost", 1, 10).await.is_err());
+    assert!(@dialTimed@("127.0.0.1", -1, 10).await.is_err());
+    Ok::<_, ()>(())
+}).unwrap().unwrap();

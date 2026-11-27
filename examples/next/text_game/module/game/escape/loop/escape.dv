@@ -1,0 +1,4 @@
+loop play(actions: List<Action>) (turn: Turn)
+action in actions {
+  foldUntil(current = app.start(), app.advance(action, current))
+}

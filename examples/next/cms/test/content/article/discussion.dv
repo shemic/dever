@@ -1,0 +1,20 @@
+flow discussion() ()
+| step     | kind | do |
+| article  | flow | app.create("讨论文章", "正文") |
+| -        | flow | app.publish(article.id) |
+| first    | flow | app.comment(article.id, "小明", "写得好") |
+| second   | flow | app.comment(article.id, "小红", "广告内容") |
+| -        | calc | assertEq(first.status, data.comment.Status.Pending) |
+| pending  | flow | app.comments(article.id, 1) |
+| -        | calc | assertEq(pending.total, 0) |
+| -        | flow | app.moderate(first.id, true) |
+| -        | flow | app.moderate(second.id, false) |
+| visible  | flow | app.comments(article.id, 1) |
+| -        | calc | assertEq(visible.total, 1) |
+| category | flow | app.createCategory("新闻") |
+| -        | flow | app.assignCategory(article.id, category.id) |
+| assigned | flow | app.detail(article.id) |
+| -        | calc | assertEq(assigned.category_id, category.id) |
+| -        | flow | app.unpublish(article.id) |
+| hidden   | flow | app.browse(1) |
+| -        | calc | assertEq(hidden.total, 0) |

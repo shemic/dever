@@ -1,0 +1,41 @@
+use dever_runtime::{stream::AsyncStream, task};
+let values = AsyncStream::values(vec![1, 2, 3]);
+let alias = values.clone();
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@first@(&values).await)).unwrap().unwrap(), Some(1));
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(alias.next().await.unwrap())).unwrap().unwrap(), None);
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@main@().await)).unwrap().unwrap(), 6);
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@bytes@().await)).unwrap().unwrap(), 198);
+let values = AsyncStream::values(vec![None, Some(2)]);
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@nulls@(&values).await)).unwrap().unwrap(), vec![None, Some(2)]);
+let values = AsyncStream::values(vec![@Item@ { f0: "moved".to_owned() }]);
+let output = task::run(true, 1, async |_| Ok::<_, ()>(@records@(&values).await)).unwrap().unwrap();
+assert_eq!(output[0].f0, "moved");
+let output = task::run(true, 1, async |_| Ok::<_, ()>(@channel@().await)).unwrap().unwrap();
+assert_eq!((output.f0, output.f1), (Some(1), Some(2)));
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@ticking@(1).await)).unwrap().unwrap(), Some(1));
+assert!(task::run(true, 1, async |_| Ok::<_, ()>(@empty@().await)).unwrap().unwrap().is_empty());
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(@closeAlias@().await)).unwrap().unwrap(), None);
+let values = AsyncStream::values(vec![0, 2]);
+assert!(task::run(true, 1, async |_| @checked@(&values).await).unwrap().is_err());
+assert_eq!(task::run(true, 1, async |_| Ok::<_, ()>(values.next().await.unwrap())).unwrap().unwrap(), None);
+let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+let observed = calls.clone();
+let values = AsyncStream::values((0..3).inspect(move |_| { observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }));
+assert!(task::run(true, 1, async |_| Ok::<_, ()>(@noPull@(&values).await)).unwrap().unwrap().is_empty());
+assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+let values = AsyncStream::ticks(60000).unwrap();
+let alias = values.clone();
+task::run(true, 1, async |scope| {
+    let started = dever_runtime::channel::Channel::new(1).unwrap();
+    let ready = started.clone();
+    let task = scope.spawn_leaf(async move {
+        let mut drain = std::pin::pin!(@drain@(&values));
+        assert!(std::future::Future::poll(drain.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        ready.send(()).await.unwrap();
+        drain.await
+    }).unwrap();
+    started.receive().await.unwrap();
+    task.stop().await.unwrap();
+    assert_eq!(alias.next().await.unwrap(), None);
+    Ok::<_, ()>(())
+}).unwrap().unwrap();

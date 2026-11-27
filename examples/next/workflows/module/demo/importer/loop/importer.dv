@@ -1,0 +1,4 @@
+loop importRows(input: Request) ()
+row in input.rows {
+  do data.item.create({ code = row.code, title = row.title })
+}

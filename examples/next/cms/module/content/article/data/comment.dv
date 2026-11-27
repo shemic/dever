@@ -1,0 +1,12 @@
+type Status {
+  Pending
+  Approved
+  Rejected
+}
+
+type Comment {
+  article_id: data.id
+  author: Text(1, 40)
+  body: Text(1, 2000)
+  status: Status default Pending index
+}

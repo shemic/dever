@@ -1,0 +1,10 @@
+type Status {
+  Pending
+  Approved
+  Rejected
+}
+
+type Request {
+  title: Text(1, 120)
+  status: Status default Pending
+}

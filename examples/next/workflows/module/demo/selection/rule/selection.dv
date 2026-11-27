@@ -1,0 +1,11 @@
+rule keep(accepted: Bool, value: Text, kept: List<Text>) (selected: List<Text>)
+accepted {
+  true => append(kept, value)
+  false => kept
+}
+
+rule foundValue(accepted: Bool, value: Text) (found: Text?)
+accepted {
+  true => value
+  false => null
+}

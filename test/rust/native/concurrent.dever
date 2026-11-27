@@ -1,0 +1,120 @@
+flow delayed(value: Int) (out: Int)
+| step | kind | do |
+| - | flow | dever.time.sleep(4 - value) |
+| out | calc | value * 2 |
+
+loop ordered(values: List<Int>, limit: Int >= 1 and <= 65536) (out: List<Int>, selected: List<Int>)
+| each value in values parallel limit | value | result |
+| out | - | list delayed(value) |
+| selected | >= 2 | list delayed(value) |
+
+flow noop(value: Int) ()
+| step | kind | do |
+| - | flow | dever.time.sleep(value) |
+
+loop actions(values: List<Int>) (count: Int)
+| each value in values parallel 2 | value | result |
+| count | >= 0 | do noop(value) |
+
+loop zero(values: List<Int>) ()
+| each value in values parallel 2 | result |
+| - | do noop(value) |
+
+loop textLengths(values: List<Text>, suffix: Text) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list length(value) + length(suffix) |
+
+loop textCopies(values: List<Text>, suffix: Text) (out: List<Text>)
+| each value in values parallel 2 | result |
+| out | list value + suffix |
+
+loop rangeValues(end: Int) (out: List<Int>)
+| each value in range(0, end) parallel 3 | result |
+| out | list value + 1 |
+
+loop byteValues(values: Bytes) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list value + 1 |
+
+loop streamValues(values: AsyncStream<Int>) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list delayed(value) |
+
+rule next(state: Int) (out: Walk<Int, Int>)
+| state | out |
+| < 4 | Walk.Next(state, state + 1) |
+| >= 4 | Walk.Done |
+
+loop walked(seed: Int) (out: List<Int>)
+| each value in walk(seed, next) parallel 2 | result |
+| out | list delayed(value) |
+
+flow asyncNext(state: Int) (out: Walk<Int, Int>)
+| step | kind | do |
+| - | flow | dever.time.sleep(1) |
+| out | rule | next(state) |
+
+loop asyncWalked(seed: Int) (out: List<Int>)
+| each value in walk(seed, asyncNext) parallel 2 | result |
+| out | list delayed(value) |
+
+type Trouble { error Broken }
+flow failed(value: Int) (out: Int)
+| step | kind | do |
+| - | check | value != 1 else Trouble.Broken |
+| - | flow | dever.time.sleep(60000) |
+| out | calc | value |
+
+loop failFast(values: List<Int>) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list failed(value) |
+
+flow spawned(values: List<Int>) (out: List<Int>)
+| step | kind | do |
+| task | calc | run(rangeValues(length(values))) |
+| out | calc | wait(task) |
+
+flow child(value: Int) (out: Int)
+| step | kind | do |
+| task | calc | run(delayed(value)) |
+| out | calc | wait(task) |
+
+loop children(values: List<Int>) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list child(value) |
+
+loop failedStream(values: AsyncStream<Int>) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list failed(value) |
+
+loop faulted(values: List<Int>, base: Int) (out: List<Int>)
+| each value in values parallel 2 | result |
+| out | list value + base |
+
+loop decimals(values: List<Decimal>) (out: List<Decimal>)
+| each value in values parallel 2 | result |
+| out | list value / 3 |
+
+loop capturedInput(values: List<Text>) (out: List<Text>)
+| each value in values parallel 2 | result |
+| out | list value + int.toText(length(values)) |
+
+type Cursor { label: Text, remaining: Int }
+rule textStep(state: Cursor, remaining: Int) (out: Walk<Text, Cursor>)
+| state | remaining | out |
+| - | > 0 | Walk.Next(state.label, Cursor { label = state.label, remaining = remaining - 1 }) |
+| - | <= 0 | Walk.Done |
+
+textNext(state: Cursor) (out: Walk<Text, Cursor>) { out = textStep(state, state.remaining) }
+flow asyncTextNext(state: Cursor) (out: Walk<Text, Cursor>)
+| step | kind | do |
+| - | flow | dever.time.sleep(0) |
+| out | calc | textNext(state) |
+
+loop textWalk(state: Cursor) (out: List<Text>)
+| each value in walk(state, textNext) parallel 2 | result |
+| out | list value |
+
+loop asyncTextWalk(state: Cursor) (out: List<Text>)
+| each value in walk(state, asyncTextNext) parallel 2 | result |
+| out | list value |

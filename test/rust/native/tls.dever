@@ -1,0 +1,16 @@
+defaultTls() (config: dever.system.ClientTls) {
+  config = dever.tls.system()
+}
+
+clientTls(ca: Bytes) (config: dever.system.ClientTls) {
+  config = dever.tls.client(ca)
+}
+
+serverTls(cert: Bytes, key: Bytes) (config: dever.system.ServerTls) {
+  config = dever.tls.server(cert, key)
+}
+
+flow scheduledTls(ca: Bytes) (config: dever.system.ClientTls)
+| step    | kind | do                 |
+| pending | calc | run(clientTls(ca)) |
+| config  | calc | wait(pending)      |

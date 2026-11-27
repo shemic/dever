@@ -1,0 +1,76 @@
+type OpenResult { Opened(file: dever.system.File), error Failed(message: Text) }
+type ReadState { Read(bytes: Bytes), End }
+type ReadResult { Done(state: ReadState), error Failed(message: Text) }
+type SystemReadResult { Read(bytes: Bytes), End, error Failed(message: Text) }
+type WriteResult { Done, error Failed(message: Text) }
+type CloseResult { Closed, error Failed(message: Text) }
+type ReadEvent { Chunk(bytes: Bytes), error Failed(message: Text) }
+type ReadStreamResult { Streaming(stream: Stream<ReadEvent>), error Failed(message: Text) }
+
+rule readStream(result: ReadStreamResult) (stream: Stream<ReadEvent>)
+result {
+  Streaming(stream) => stream
+  Failed(message) => fail(ReadStreamResult.Failed(message))
+}
+
+flow chunks(file: dever.system.File, limit: Int) (stream: Stream<ReadEvent>) {
+  result = dever.system.fileChunks(file, limit)
+  stream = readStream(result)
+}
+
+rule opened(result: OpenResult) (file: dever.system.File)
+result {
+  Opened(file) => file
+  Failed(message) => fail(OpenResult.Failed(message))
+}
+
+flow open(path: Text) (file: dever.system.File) {
+  result = dever.system.fileOpen(path)
+  file = opened(result)
+}
+
+flow create(path: Text) (file: dever.system.File) {
+  result = dever.system.fileCreate(path)
+  file = opened(result)
+}
+
+rule readState(result: SystemReadResult) (state: ReadState)
+result {
+  Read(bytes) => ReadState.Read(bytes)
+  End => ReadState.End
+  Failed(message) => fail(ReadResult.Failed(message))
+}
+
+flow read(file: dever.system.File, limit: Int) (state: ReadState) {
+  result = dever.system.fileRead(file, limit)
+  state = readState(result)
+}
+
+rule wrote(result: WriteResult) ()
+result {
+  Done => done()
+  Failed(message) => fail(WriteResult.Failed(message))
+}
+
+flow write(file: dever.system.File, bytes: Bytes) () {
+  result = dever.system.fileWrite(file, bytes)
+  wrote(result)
+}
+
+flow println(text: Text) () {
+  result = dever.system.stdoutPrintln(text)
+  wrote(result)
+}
+
+rule closed(result: CloseResult) ()
+result {
+  Closed => done()
+  Failed(message) => fail(CloseResult.Failed(message))
+}
+
+flow close(file: dever.system.File) () {
+  result = dever.system.fileClose(file)
+  closed(result)
+}
+
+done() () {}

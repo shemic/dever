@@ -1,0 +1,87 @@
+type ConnectResult { Connected(socket: dever.system.Socket), error Failed(message: Text) }
+type ListenResult { Listening(listener: dever.system.Listener), error Failed(message: Text) }
+type PortResult { Bound(port: Int), error Failed(message: Text) }
+type ReadStreamResult { Streaming(stream: AsyncStream<dever.io.ReadEvent>), error Failed(message: Text) }
+
+rule connected(result: ConnectResult) (socket: dever.system.Socket)
+result {
+  Connected(socket) => socket
+  Failed(message) => fail(ConnectResult.Failed(message))
+}
+
+rule listening(result: ListenResult) (listener: dever.system.Listener)
+result {
+  Listening(listener) => listener
+  Failed(message) => fail(ListenResult.Failed(message))
+}
+
+rule bound(result: PortResult) (port: Int)
+result {
+  Bound(port) => port
+  Failed(message) => fail(PortResult.Failed(message))
+}
+
+rule readStream(result: ReadStreamResult) (stream: AsyncStream<dever.io.ReadEvent>)
+result {
+  Streaming(stream) => stream
+  Failed(message) => fail(ReadStreamResult.Failed(message))
+}
+
+flow connect(host: Text, port: Int) (socket: dever.system.Socket) {
+  result = dever.system.tcpConnect(host, port)
+  socket = connected(result)
+}
+
+flow connectTimeout(address: Text, port: Int, milliseconds: Int) (socket: dever.system.Socket) {
+  result = dever.system.tcpConnectTimeout(address, port, milliseconds)
+  socket = connected(result)
+}
+
+flow listen(host: Text, port: Int) (listener: dever.system.Listener) {
+  result = dever.system.tcpListen(host, port)
+  listener = listening(result)
+}
+
+flow accept(listener: dever.system.Listener) (socket: dever.system.Socket) {
+  result = dever.system.tcpAccept(listener)
+  socket = connected(result)
+}
+
+flow port(listener: dever.system.Listener) (port: Int) {
+  result = dever.system.tcpPort(listener)
+  port = bound(result)
+}
+
+flow read(socket: dever.system.Socket, limit: Int) (state: dever.io.ReadState) {
+  result = dever.system.tcpRead(socket, limit)
+  state = dever.io.readState(result)
+}
+
+flow write(socket: dever.system.Socket, bytes: Bytes) () {
+  result = dever.system.tcpWrite(socket, bytes)
+  dever.io.wrote(result)
+}
+
+flow timeout(socket: dever.system.Socket, milliseconds: Int) () {
+  result = dever.system.tcpTimeout(socket, milliseconds)
+  dever.io.wrote(result)
+}
+
+flow close(socket: dever.system.Socket) () {
+  result = dever.system.tcpClose(socket)
+  dever.io.closed(result)
+}
+
+flow closeListener(listener: dever.system.Listener) () {
+  result = dever.system.tcpCloseListener(listener)
+  dever.io.closed(result)
+}
+
+flow chunks(socket: dever.system.Socket, limit: Int) (stream: AsyncStream<dever.io.ReadEvent>) {
+  result = dever.system.tcpChunks(socket, limit)
+  stream = readStream(result)
+}
+
+flow connections(listener: dever.system.Listener) (stream: AsyncStream<ConnectResult>) {
+  stream = dever.system.tcpConnections(listener)
+}

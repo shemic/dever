@@ -1,0 +1,97 @@
+let raw = String::from(" {\"z\":1e9999,\"雪\":[null,true,\"白\",1e+03]} ");
+let pointer = raw.as_ptr();
+let value = @readJson@(raw).unwrap();
+assert_eq!(value.as_str().as_ptr(), pointer);
+let child = @fieldJson@(&value, "z").unwrap().unwrap();
+assert_eq!(child.as_str(), "1e9999");
+assert!(@fieldJson@(&value, "missing").unwrap().is_none());
+assert!(@intJson@(&child).is_err());
+for (raw, expected) in [(" \nnull", @Kind@::Null), ("false", @Kind@::Boolean), (" true ", @Kind@::Boolean), ("1e9999", @Kind@::Number), ("\t\"雪\"", @Kind@::String), ("[]", @Kind@::Array), (" {}", @Kind@::Object)] {
+    assert_eq!(@kindJson@(&@readJson@(raw.into()).unwrap()), expected);
+}
+let array = @readJson@(r#" [ null, { "雪": -0 }, 1e9999, "a\nb" ] "#.into()).unwrap();
+for (index, raw) in [(0,"null"), (1,r#"{ "雪": -0 }"#), (2,"1e9999"), (3,r#""a\nb""#)] {
+    assert_eq!(@elementJson@(&array, index).unwrap().as_str(), raw);
+}
+for index in [-1, 4, i64::MAX] { assert!(@elementJson@(&array, index).is_none()); }
+assert!(@elementJson@(&value, 0).is_none());
+assert!(@elementJson@(&@readJson@("[]".into()).unwrap(), 0).is_none());
+let text = @writeJson@(value);
+assert_eq!(text.as_ptr(), pointer);
+let document = @readDocument@(&text).unwrap();
+assert_eq!(document.f0, 6);
+assert_eq!(@documentProperty@(&document, 6, "z"), Some(0));
+assert_eq!(@documentProperty@(&document, 6, "雪"), Some(5));
+assert_eq!(@documentElement@(&document, 5, 2), Some(3));
+assert_eq!(@documentNode@(&document, 3), Some(@Value@::String("白".into())));
+for id in [-1, 7, i64::MAX] {
+    assert_eq!(@documentProperty@(&document, id, "z"), None);
+    assert_eq!(@documentElement@(&document, id, 0), None);
+    assert_eq!(@documentNode@(&document, id), None);
+}
+assert_eq!(@documentElement@(&document, 5, -1), None);
+assert_eq!(@writeDocument@(&document).unwrap(), "{\"z\":1e9999,\"雪\":[null,true,\"白\",1e+03]}");
+assert_eq!(@writeDocument@(&@makeDocument@()).unwrap(), "[1e+9999]");
+let built = @buildJson@("中文", 7).unwrap();
+assert_eq!(built.as_str(), "{\"name\":\"中文\",\"values\":[7,true,null]}");
+assert_eq!(@textJson@(&@fieldJson@(&built, "name").unwrap().unwrap()).unwrap(), "中文");
+let number = @readJson@("42".into()).unwrap();
+let updated = @changeJson@(&built, "name", &number).unwrap();
+assert_eq!(@intJson@(&@fieldJson@(&updated, "name").unwrap().unwrap()).unwrap(), 42);
+for raw in ["[1,]", "{\"雪\":0,\"\\u96ea\":1}", ""] {
+    assert!(matches!(@captureJson@(raw.into()), @JsonResult@::Failed(_)));
+    assert!(matches!(@captureDocument@(raw), @ParseResult@::Failed(_, _)));
+}
+let invalid = @Document@ { f0: 0, f1: vec![@Value@::Array(vec![0])] };
+assert!(matches!(@captureWrite@(&invalid), @WriteResult@::Failed(0, _)));
+
+@allocation_counter@
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let property = @documentProperty@(std::hint::black_box(&document), 6, "雪");
+let element = @documentElement@(std::hint::black_box(&document), 5, 2);
+let after = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!((property, element), (Some(5), Some(3)));
+assert_eq!(after - before, 0);
+let payload = @Payload@ { f0: "中文".into(), f1: vec![1, 2, 3], f2: Decimal::parse("0.1").unwrap(), f3: None };
+assert_eq!(@encodePayload@(&payload).unwrap(), r#"{"label":"中文","values":[1,2,3],"price":"0.1","note":null}"#);
+for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    assert!(matches!(@encodeFloating@(&[Some(number)]), @JsonResult@::Failed(message) if message == "non-finite Float cannot be encoded"));
+}
+assert_eq!(@encodeOptional@(Some("雪")).unwrap(), "\"雪\"");
+assert_eq!(@encodeOptional@(None).unwrap(), "null");
+let encoded = @readJson@(@encodePayload@(&payload).unwrap()).unwrap();
+assert_eq!(@decodePayload@(&encoded).unwrap(), payload);
+assert_eq!(@decodeInFlow@(&encoded).unwrap(), payload);
+assert!(matches!(@capturePayload@(&encoded), @PayloadResult@::Read(_)));
+assert!(@capturePayloadText@(String::from("[1,")).is_err());
+assert!(matches!(@capturePayloadText@(String::from("[]")).unwrap(), @PayloadResult@::Failed(_)));
+for source in [
+    r#"{"label":"x","values":[],"price":"-0.1"}"#,
+    r#"{"label":"x","values":[],"price":0.1}"#,
+    r#"{"label":"x","values":[],"price":"0","extra":0}"#,
+    r#"{"values":[],"price":"0"}"#,
+    r#"{"label":"x","values":[1.2],"price":"0"}"#,
+    r#"["x",[],"0",null]"#,
+] {
+    let value = @readJson@(source.into()).unwrap();
+    assert!(@decodePayload@(&value).is_err());
+    assert!(matches!(@capturePayload@(&value), @PayloadResult@::Failed(@JsonResult@::Failed(message)) if !message.is_empty()));
+}
+assert_eq!(@decodeOptional@(&@readJson@("null".into()).unwrap()).unwrap(), None);
+assert_eq!(@decodeOptional@(&@readJson@("\"雪\"".into()).unwrap()).unwrap(), Some("雪".into()));
+assert_eq!(@decodeState@(&@readJson@("\"Draft\"".into()).unwrap()).unwrap(), @State@::Draft);
+assert!(@decodeState@(&@readJson@("\"unknown\"".into()).unwrap()).is_err());
+let raw = @readJson@(" \n{\"a\":[1e9999,-0]}\t ".into()).unwrap();
+let fragment = @Fragment@ { f0: "雪\"".into(), f1: raw.clone(), f2: vec![None, Some(raw.clone())] };
+let expected = r#"{"label":"雪\"","value":{"a":[1e9999,-0]},"optional":[null,{"a":[1e9999,-0]}]}"#;
+assert_eq!(@encodeFragment@(&fragment).unwrap(), expected);
+assert_eq!(fragment.f1.as_str(), raw.as_str());
+let decoded = @decodeFragment@(&@readJson@(expected.into()).unwrap()).unwrap();
+assert_eq!(decoded.f1.as_str(), r#"{"a":[1e9999,-0]}"#);
+assert_eq!(@encodeFragment@(&decoded).unwrap(), expected);
+assert!(matches!(@encodeFragments@(&[Some(fragment.clone()), None]), @JsonResult@::Parsed(value) if value.as_str() == format!("[{expected},null]")));
+let deep = @readJson@(format!("{}0{}", "[".repeat(64), "]".repeat(64))).unwrap();
+let fragment = @Fragment@ { f0: "deep".into(), f1: deep, f2: vec![] };
+assert!(matches!(@encodeFragments@(&[Some(fragment)]), @JsonResult@::Failed(message) if message.contains("nesting")));
+assert!(matches!(@encodeNumbers@(&vec![0; 65535]), @JsonResult@::Parsed(_)));
+assert!(matches!(@encodeNumbers@(&vec![0; 65536]), @JsonResult@::Failed(message) if message.contains("value limit")));

@@ -1,0 +1,4 @@
+flow putBytes(bytes: Bytes) (key: Uuid) {
+  staged = dever.system.stageBytes(bytes)
+  key = value(staged)
+}

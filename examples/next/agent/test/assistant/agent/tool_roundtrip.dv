@@ -1,0 +1,25 @@
+flow toolRoundtrip() ()
+| step  | kind | do |
+| reply | flow | app.ask("计算 12 + 30", 4) |
+| -     | calc | assertEq(reply.answer, "42") |
+| -     | calc | assertEq(reply.rounds, 2) |
+
+port.chat(messages: List<app.Message>) (turn: app.Turn) {
+  turn = next(length(messages), messages)
+}
+
+rule next(count: Int, messages: List<app.Message>) (turn: app.Turn)
+| count | messages | turn |
+| <= 2  | -        | app.Turn {
+  content = ""
+  calls = [app.ToolCall { name = app.ToolName.Add, arguments = app.Arguments { a = 12, b = 30 } }]
+} |
+| > 2   | -        | finished(messages) |
+
+finished(messages: List<app.Message>) (turn: app.Turn) {
+  last = get(messages, length(messages) - 1)
+  check last != null else dever.process.Error.Failed("missing tool message")
+  assertEq(last.role, "tool")
+  assertEq(last.tool_name, app.ToolName.Add)
+  turn = app.Turn { content = last.content, calls = [] }
+}

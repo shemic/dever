@@ -1,0 +1,82 @@
+[package]
+name = "dever"
+version = "0.0.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+members = ["src/runtime"]
+resolver = "3"
+
+[dependencies]
+node-semver = "=2.2.0"
+pubgrub = "=0.3.0"
+rawzip = "=0.5.2"
+flate2 = "=1.1.9"
+lzma-rust2 = { version = "=0.26.0", default-features = false, features = ["std", "xz"] }
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+url = "=2.5.8"
+tempfile = "=3.23.0"
+rustix = { version = "=1.1.2", features = ["fs"] }
+goblin = "=0.10.7"
+lddtree = "=0.5.1"
+tar = "=0.4.46"
+dever-runtime = { path = "src/runtime", features = ["wire"] }
+croner = "=3.0.1"
+dec = "=0.4.11"
+serde_json = { version = "=1.0.145", features = ["raw_value"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+sha2 = "=0.10.9"
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std", "visitor"] }
+pulldown-cmark = { version = "=0.13.4", default-features = false }
+similar = { version = "=2.7.0", default-features = false }
+
+[[bin]]
+name = "dever"
+path = "src/cli/main.rs"
+
+[dev-dependencies]
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+dever-runtime = { path = "src/runtime", features = ["wire", "net", "tls", "http", "postgres", "auth", "job", "process", "worker"] }
+tokio = { version = "=1.53.1", features = ["rt", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[test]]
+name = "syntax"
+path = "../test/rust/syntax.rs"
+
+[[test]]
+name = "compiler"
+path = "../test/rust/compiler.rs"
+
+[[test]]
+name = "program"
+path = "../test/rust/program.rs"
+
+[[test]]
+name = "runtime"
+path = "../test/rust/runtime.rs"
+
+[[test]]
+name = "native"
+path = "../test/rust/native.rs"
+
+[[test]]
+name = "build"
+path = "../test/rust/build.rs"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+overflow-checks = true
+strip = "symbols"
+
+[profile.dev]
+debug = 0
+overflow-checks = true
+
+[profile.test]
+debug = 0

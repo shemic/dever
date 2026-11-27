@@ -1,0 +1,27 @@
+type Stage {
+  Locked
+  KeyFound
+  Won
+  GaveUp
+}
+
+type Action {
+  Look
+  Search
+  Open
+  Quit
+}
+
+type Turn {
+  stage: Stage
+  message: Text
+}
+
+start() (turn: Turn) {
+  turn = Turn { stage = Locked, message = "你醒来时，发现自己在一间上锁的房间里。" }
+}
+
+advance(action: Action, current: Turn) (acc: Turn, stop: Bool) {
+  acc = app.step(current.stage, action)
+  stop = acc.stage == Won or acc.stage == GaveUp
+}

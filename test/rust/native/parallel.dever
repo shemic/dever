@@ -1,0 +1,179 @@
+type Trouble { error Left, error Right }
+type Pair { left: Text, right: Text }
+
+flow delayed(value: Int, millis: Int) (out: Int)
+| step | kind | do |
+| - | flow | dever.time.sleep(millis) |
+| out | calc | value |
+
+flow together() (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | flow | read | delayed(11, 5) |
+| right | flow | read | delayed(22, 10) |
+
+flow readText(text: Text) (out: Int)
+| step | kind | do |
+| - | flow | dever.time.sleep(1) |
+| out | calc | length(text) |
+
+flow takeText(text: Text) (out: Text)
+| step | kind | do |
+| - | flow | dever.time.sleep(1) |
+| out | calc | text |
+
+flow shared(text: Text) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | flow | read | readText(text) |
+| right | flow | read | readText(text) |
+
+flow mixed(text: Text) (size: Int, saved: Text)
+| step | kind | parallel | do |
+| size | flow | read | readText(text) |
+| saved | flow | read | takeText(text) |
+
+flow fields(value: Pair) (size: Int, saved: Text)
+| step | kind | parallel | do |
+| size | flow | read | readText(value.left) |
+| saved | flow | read | takeText(value.right) |
+
+flow sameField(value: Pair) (size: Int, saved: Text)
+| step | kind | parallel | do |
+| size | flow | read | readText(value.left) |
+| saved | flow | read | takeText(value.left) |
+
+flow alias(value: Pair) (size: Int, saved: Text)
+| step | kind | parallel | do |
+| text | calc | - | value.left |
+| size | flow | read | readText(text) |
+| saved | flow | read | takeText(value.left) |
+
+leftFail(value: Int) (out: Int) { check value != 0 else Trouble.Left
+out = value }
+rightFail(value: Int) (out: Int) { check value != 0 else Trouble.Right
+out = value }
+
+flow lateLeft(value: Int) (out: Int)
+| step | kind | do |
+| - | flow | dever.time.sleep(5) |
+| out | calc | leftFail(value) |
+
+flow lateRight(value: Int) (out: Int)
+| step | kind | do |
+| - | flow | dever.time.sleep(5) |
+| out | calc | rightFail(value) |
+
+flow tiedErrors(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | flow | both | lateLeft(value) |
+| right | flow | both | lateRight(value) |
+
+flow firstObserved(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | flow | both | delayed(value, 60000) |
+| right | calc | both | rightFail(value) |
+
+flow argumentsFirst(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | calc | both | rightFail(value) |
+| right | flow | both | delayed(leftFail(value), 60000) |
+
+flow syncArgumentsFirst(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | calc | both | rightFail(value) |
+| right | calc | both | rightFail(leftFail(value)) |
+
+flow cancelledBuffer(text: Text, value: Int) (saved: Text, right: Int)
+| step | kind | parallel | do |
+| saved | flow | both | takeText(text) |
+| right | calc | both | rightFail(value) |
+
+flow pendingBuffer(text: Text) (saved: Text, right: Int)
+| step | kind | parallel | do |
+| saved | flow | both | takeText(text) |
+| right | flow | both | delayed(1, 60000) |
+
+type Attempt { Done(value: Int), error Failed(value: Trouble) }
+rule resolve(value: Attempt) (out: Int) recover("report a rejected number as -1")
+| value | out |
+| Done(item) | item |
+| Failed(error) | -1 |
+
+flow captured(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| attempt: Attempt | calc | both | result(rightFail(value)) |
+| right | flow | both | delayed(17, 1) |
+| left | rule | - | resolve(attempt) |
+
+flow apply(value: Int, work: handler(value: Int) (out: Int)) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | calc | both | work(value) |
+| right | calc | both | work(value + 1) |
+
+flow handlerStart(value: Int) (out: Int)
+| step | kind | do |
+| values | flow | apply(value, lateLeft) |
+| out | calc | values.left + values.right |
+
+flow decimals(value: Decimal) (left: Decimal, second: Decimal, right: Int)
+| step | kind | parallel | do |
+| left | calc | both | value + 0.1 |
+| second | calc | both | value * 2 |
+| right | flow | both | delayed(5, 1) |
+
+fresh(text: Text) (out: Text?) { out = text }
+makePair(text: Text) (out: Pair) { out = Pair { left = text, right = "other" } }
+rule optionalLength(text: Text?) (out: Int)
+| text | out |
+| null | 0 |
+| other | length(text) |
+
+flow temporaryValues(text: Text) (first: Int, second: Int, third: Int, json: Json, last: Int)
+| step | kind | parallel | do |
+| first | rule | all | optionalLength(fresh(text)) |
+| second | calc | all | length(makePair(text).left) |
+| third | flow | all | readText(text + "!") |
+| json | calc | all | dever.json.encode(makePair(text)) |
+| last | flow | all | delayed(1, 1) |
+
+flow pureGroup(value: Int) (left: Int, right: Int)
+| step | kind | parallel | do |
+| left | calc | both | value + 1 |
+| right | calc | both | value + 2 |
+
+flow twoGroups(value: Int) (out: Int)
+| step | kind | parallel | do |
+| left | flow | first | delayed(value, 1) |
+| right | flow | first | delayed(value + 1, 1) |
+| sum | calc | - | left + right |
+| a | flow | second | delayed(sum, 1) |
+| b | flow | second | delayed(sum + 1, 1) |
+| out | calc | - | a + b |
+
+flow doTogether() ()
+| step | kind | parallel | do |
+| - | flow | all | dever.time.sleep(1) |
+| - | flow | all | dever.time.sleep(2) |
+
+alwaysFail() (out: Int) { out = fail(Trouble.Left) }
+flow neverGroup() ()
+| step | kind | parallel | do |
+| - | calc | all | alwaysFail() |
+| - | flow | all | dever.time.sleep(60000) |
+
+cmd together = app.together
+
+flow expressionCapture(text: Text) (first: Text, second: Text, size: Int)
+| step | kind | parallel | do |
+| first | calc | all | makePair(text).left |
+| second | flow | all | takeText(text) |
+| size | flow | all | delayed(1, 1) |
+
+flow valueCapture(text: Text) (first: Text, second: Text)
+| step | kind | parallel | do |
+| first | calc | all | text |
+| second | flow | all | takeText(text) |
+
+flow faultGroup(text: Text, value: Int) ()
+| step | kind | parallel | do |
+| held | flow | all | takeText(text) |
+| out | calc | all | value + 1 |

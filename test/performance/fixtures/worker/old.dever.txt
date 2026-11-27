@@ -1,0 +1,8 @@
+echo(value: Text) (out: Text) {
+  out = port.echo(value)
+}
+
+batch(values: List<Text>) (out: List<Text>) {
+  port.unit()
+  out = each(echo, values)
+}

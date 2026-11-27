@@ -1,0 +1,239 @@
+//! 独立 Tokio/deadpool SQLite 对端；每条 SQL 有期限，取消后排空阻塞工作。
+mod sqlite_resource;
+use deadpool_sqlite::rusqlite::{self, Connection, Row, params};
+use serde::{Deserialize, Serialize};
+use sqlite_resource::{Lease, Result, Work, pool};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    numbers: Vec<i64>,
+    title: String,
+}
+#[derive(Serialize)]
+struct Output {
+    checksum: i64,
+    count: i64,
+}
+struct Article {
+    id: i64,
+    _created_at: i64,
+    _number: i64,
+    _title: String,
+    amount: i64,
+    _note: Option<String>,
+}
+
+fn article(row: &Row<'_>) -> rusqlite::Result<Article> {
+    // 和 Model 一样把完整记录交付给调用方，字段由持有记录的一方释放。
+    Ok(Article {
+        id: row.get(0)?,
+        _created_at: row.get(1)?,
+        _number: row.get(2)?,
+        _title: row.get(3)?,
+        amount: row.get(4)?,
+        _note: row.get(5)?,
+    })
+}
+
+async fn batch(work: &Work, lease: &mut Option<Lease>, input: Input) -> Result<String> {
+    let timeout = Duration::from_secs(30);
+    work.call(lease, timeout, |connection| {
+        connection.execute_batch("BEGIN IMMEDIATE")?;
+        Ok(())
+    })
+    .await?;
+    work.call(lease, timeout, |connection| {
+        connection
+            .prepare_cached("DELETE FROM benchmark_article WHERE number >= ?1")?
+            .execute([0])?;
+        Ok(())
+    })
+    .await?;
+    let mut checksum = 0i64;
+    for number in input.numbers {
+        let title = input.title.clone();
+        let created = work.call(lease, timeout, move |connection| {
+            let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+            let mut statement = connection.prepare_cached("INSERT INTO benchmark_article (created_at,number,title,amount,note) VALUES (?1,?2,?3,?4,NULL) RETURNING id,created_at,number,title,amount,note")?;
+            let mut rows = statement.query(params![now, number, title, number])?;
+            let value = article(rows.next()?.ok_or("missing inserted row")?)?;
+            rows.next()?;
+            Ok(value)
+        }).await?;
+        let found = work.call(lease, timeout, move |connection| {
+            Ok(connection.prepare_cached("SELECT id,created_at,number,title,amount,note FROM benchmark_article WHERE id = ?1")?
+                .query_row([created.id], article)?)
+        }).await?;
+        let amount = found.amount.checked_add(1).ok_or("amount overflow")?;
+        let updated = work.call(lease, timeout, move |connection| {
+            let mut statement = connection.prepare_cached("UPDATE benchmark_article SET amount = ?2 WHERE id = ?1 RETURNING id,created_at,number,title,amount,note")?;
+            let mut rows = statement.query(params![found.id, amount])?;
+            let value = article(rows.next()?.ok_or("missing updated row")?)?;
+            rows.next()?;
+            Ok(value)
+        }).await?;
+        checksum = checksum
+            .checked_add(updated.amount)
+            .ok_or("checksum overflow")?;
+    }
+    let count = work
+        .call(lease, timeout, |connection| {
+            Ok(connection
+                .prepare_cached("SELECT COUNT(*) FROM benchmark_article")?
+                .query_row([], |row| row.get(0))?)
+        })
+        .await?;
+    let encoded = serde_json::to_string(&Output { checksum, count })?;
+    work.call(lease, timeout, |connection| {
+        connection.execute_batch("COMMIT")?;
+        Ok(())
+    })
+    .await?;
+    Ok(encoded)
+}
+
+async fn execute(path: &str, input: Input) -> Result<String> {
+    let pool = pool(path, 1).await?;
+    let work = Work::new();
+    let mut lease = Some(Lease {
+        object: Some(pool.get().await?),
+        reusable: true,
+    });
+    let result = batch(&work, &mut lease, input).await;
+    if result.is_err() && lease.is_some() {
+        let rollback = work
+            .call(&mut lease, Duration::from_secs(30), |connection| {
+                if !connection.is_autocommit() {
+                    connection.execute_batch("ROLLBACK")?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = rollback {
+            eprintln!("rollback: {error}");
+        }
+    }
+    drop(lease);
+    let cleanup = work.finish().await;
+    drop(pool);
+    if let Err(error) = cleanup {
+        if result.is_ok() {
+            return Err(error);
+        }
+        eprintln!("cleanup: {error}");
+    }
+    result
+}
+
+async fn self_test(path: &str) -> Result<()> {
+    let pool = pool(path, 1).await?;
+    for cancel in [false, true] {
+        let work = Work::new();
+        let mut lease = Some(Lease {
+            object: Some(pool.get().await?),
+            reusable: true,
+        });
+        let (started, ready) = tokio::sync::oneshot::channel();
+        {
+            let call = work.call(&mut lease, Duration::from_millis(50), move |connection| {
+                connection.execute_batch("BEGIN IMMEDIATE; INSERT INTO cancellation VALUES (1)")?;
+                started.send(()).unwrap();
+                connection.query_row("WITH RECURSIVE counter(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM counter WHERE x < 1000000000) SELECT sum(x) FROM counter", [], |row| row.get::<_, i64>(0))?;
+                Ok(())
+            });
+            tokio::pin!(call);
+            if cancel {
+                tokio::select! {
+                    result = &mut call => panic!("work ended before cancellation: {result:?}"),
+                    result = ready => result?,
+                }
+            } else {
+                assert!(call.await.is_err());
+                ready.await?;
+            }
+        }
+        drop(lease);
+        work.finish().await?;
+        assert_eq!(work.slots.available_permits(), 8);
+        let object = pool.get().await?;
+        let connection = object.lock().map_err(|_| "poisoned connection")?;
+        assert_eq!(
+            connection.query_row("SELECT COUNT(*) FROM cancellation", [], |row| row
+                .get::<_, i64>(0))?,
+            0
+        );
+    }
+    let work = Work::new();
+    let mut lease = Some(Lease {
+        object: Some(pool.get().await?),
+        reusable: true,
+    });
+    let (started, ready) = tokio::sync::oneshot::channel();
+    {
+        let call = work.call::<()>(&mut lease, Duration::from_secs(30), move |connection| {
+            connection.execute_batch("BEGIN IMMEDIATE; INSERT INTO cancellation VALUES (2)")?;
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            panic!("cancelled SQL panic");
+        });
+        tokio::pin!(call);
+        tokio::select! {
+            result = &mut call => panic!("work ended before cancellation: {result:?}"),
+            result = ready => result?,
+        }
+    }
+    drop(lease);
+    assert!(
+        work.finish()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled SQL panic")
+    );
+    assert_eq!(work.slots.available_permits(), 8);
+    let object = pool.get().await?;
+    assert_eq!(
+        object
+            .lock()
+            .map_err(|_| "poisoned connection")?
+            .query_row("SELECT COUNT(*) FROM cancellation", [], |row| row
+                .get::<_, i64>(0))?,
+        0
+    );
+    drop(object);
+    drop(pool);
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().collect();
+    if args[1] == "--sqlite-version" {
+        println!("{}", rusqlite::version());
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    if args[1] == "--self-test" {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&args[2])?;
+        drop(file);
+        let connection = Connection::open(&args[2])?;
+        connection.execute_batch("CREATE TABLE cancellation (value INTEGER NOT NULL)")?;
+        drop(connection);
+        runtime.block_on(self_test(&args[2]))?;
+        println!("deadline, cancellation, rollback and drain passed");
+        return Ok(());
+    }
+    let mut input: Input = serde_json::from_str(&args[2])?;
+    input.title = input.title.trim().into();
+    if !(1..=120).contains(&input.title.chars().count()) {
+        return Err("title range".into());
+    }
+    println!("{}", runtime.block_on(execute(&args[1], input))?);
+    Ok(())
+}

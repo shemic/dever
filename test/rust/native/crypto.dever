@@ -1,0 +1,11 @@
+type Credentials { key: Secret, count: Int }
+type Parsed { Ready(value: Credentials), error Failed(reason: dever.json.JsonResult) }
+hash(value: Bytes) (out: Bytes) { out = dever.crypto.sha256(value) }
+sign(key: Secret, value: Bytes) (out: Bytes) { out = dever.crypto.hmacSha256(key, value) }
+equal(left: Bytes, right: Bytes) (out: Bool) { out = dever.crypto.constantTimeEq(left, right) }
+present(value: Secret?) (out: Bool) { out = value != null }
+rule required(value: Secret?) (out: Secret)
+| value | out |
+| null | fail(Invalid) |
+| other | value |
+read(value: Json) (out: Parsed) { out = result(dever.json.decode(value)) }

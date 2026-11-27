@@ -1,0 +1,7 @@
+parse(value: Text) (result: Int?) {
+  result = dever.system.intParse(value)
+}
+
+toText(value: Int) (result: Text) {
+  result = dever.system.intToText(value)
+}

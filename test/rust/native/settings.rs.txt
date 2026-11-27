@@ -1,0 +1,30 @@
+let input = r#"{"module":{"main":{"main":{"banner":{"title":"雪😀","details":["large","unused"],"count":3},"names":["one","two"],"optional":null,"state":"Active"}}}}"#;
+let path = std::path::Path::new(@source_path@).with_extension("json");
+std::fs::write(&path, input).unwrap();
+let settings = load_settings(&path).unwrap();
+assert_eq!(@copyTitle@(&settings), "雪😀");
+assert_eq!(@copyNames@(&settings), ["one", "two"]);
+assert_eq!(@copyBanner@(&settings).f1, ["large", "unused"]);
+assert_eq!(@nullable@(&settings), None);
+assert_eq!(@mode@(&settings), @State@::Active);
+assert_eq!(@plain@(8), 8);
+@allocation_counter@
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+assert_eq!(@readSize@(std::hint::black_box(&settings)), 4);
+assert_eq!(@start@(&settings), 4);
+assert_eq!(@viaHandler@(&settings, 3), 7);
+assert_eq!(@sizes@(&settings, 4), 22);
+assert_eq!(@measure@(&settings), 3);
+assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 0);
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let title = @copyTitle@(std::hint::black_box(&settings));
+assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 1);
+assert_eq!(title, "雪😀");
+
+let before = ALLOCATIONS.load(Ordering::Relaxed);
+let title = @aliasTitle@(std::hint::black_box(&settings));
+assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 1);
+assert_eq!(title, "雪😀");
+assert_eq!(@changed@(&settings).f0, "new");
+assert_eq!(@copyTitle@(&settings), "雪😀");
+assert!(@present@(&settings).is_err());

@@ -1,0 +1,69 @@
+type Limits {
+  message_bytes: Int
+  idle_ms: Int
+  write_ms: Int
+}
+
+type Message {
+  Text(value: Text)
+  Binary(value: Bytes)
+  Ping(value: Bytes)
+  Pong(value: Bytes)
+}
+
+type ConnectResult { Connected(socket: dever.system.WebSocket), error Failed(message: Text) }
+type ReceiveState { Read(message: Message), End }
+type ReceiveResult { Done(state: ReceiveState), error Failed(message: Text) }
+type SystemReceiveResult { Read(message: Message), End, error Failed(message: Text) }
+type MessageEvent { Read(message: Message), error Failed(message: Text) }
+
+defaultLimits() (result: Limits) {
+  result = Limits { message_bytes = 1048576, idle_ms = 60000, write_ms = 5000 }
+}
+
+rule connected(result: ConnectResult) (socket: dever.system.WebSocket)
+result {
+  Connected(value) => value
+  Failed(message) => fail(ConnectResult.Failed(message))
+}
+
+rule receiveState(result: SystemReceiveResult) (state: ReceiveState)
+result {
+  Read(message) => ReceiveState.Read(message)
+  End => ReceiveState.End
+  Failed(message) => fail(ReceiveResult.Failed(message))
+}
+
+flow connect(address: Text, port: Int, target: Text, limits: Limits) (socket: dever.system.WebSocket) {
+  result = dever.system.wsConnect(address, port, target, limits)
+  socket = connected(result)
+}
+
+flow open(url: Text, tls: dever.system.ClientTls, limits: Limits) (socket: dever.system.WebSocket) {
+  result = dever.system.wsOpen(url, tls, limits)
+  socket = connected(result)
+}
+
+flow accept(reply: dever.system.HttpReply, limits: Limits) (socket: dever.system.WebSocket) {
+  result = dever.system.wsAccept(reply, limits)
+  socket = connected(result)
+}
+
+flow send(socket: dever.system.WebSocket, message: Message) () {
+  result = dever.system.wsSend(socket, message)
+  dever.io.wrote(result)
+}
+
+flow receive(socket: dever.system.WebSocket) (state: ReceiveState) {
+  result = dever.system.wsReceive(socket)
+  state = receiveState(result)
+}
+
+flow messages(socket: dever.system.WebSocket) (result: AsyncStream<MessageEvent>) {
+  result = dever.system.wsMessages(socket)
+}
+
+flow close(socket: dever.system.WebSocket, code: Int, reason: Text) () {
+  result = dever.system.wsClose(socket, code, reason)
+  dever.io.closed(result)
+}

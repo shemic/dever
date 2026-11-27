@@ -1,0 +1,6 @@
+type Article {
+  number: Int unique
+  title: Text(1, 120)
+  amount: Int default 0
+  note: Text? raw
+}

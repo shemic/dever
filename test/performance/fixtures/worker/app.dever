@@ -1,0 +1,12 @@
+flow echo(value: Text) (out: Text)
+| step | kind | do |
+| out | port | port.echo(value) |
+
+loop echoes(values: List<Text>) (out: List<Text>)
+| each value in values | result |
+| out | list echo(value) |
+
+flow batch(values: List<Text>) (out: List<Text>)
+| step | kind | do |
+| - | port | port.unit() |
+| out | loop | echoes(values) |

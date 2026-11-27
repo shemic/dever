@@ -1,0 +1,59 @@
+type TokenResult {
+  Ready(value: Secret)
+  error Failed(message: Text)
+}
+
+rule tokenValue(result: TokenResult) (value: Secret)
+result {
+  Ready(value) => value
+  Failed(message) => fail(TokenResult.Failed(message))
+}
+
+flow token(bytes: Int) (value: Secret) {
+  generated = dever.system.cryptoToken(bytes)
+  value = tokenValue(generated)
+}
+
+type HashResult {
+  Ready(value: Text)
+  error Failed(message: Text)
+}
+
+type VerifyResult {
+  Ready(value: Bool)
+  error Failed(message: Text)
+}
+
+rule hashValue(result: HashResult) (value: Text)
+result {
+  Ready(value) => value
+  Failed(message) => fail(HashResult.Failed(message))
+}
+
+rule verifyValue(result: VerifyResult) (value: Bool)
+result {
+  Ready(value) => value
+  Failed(message) => fail(VerifyResult.Failed(message))
+}
+
+flow passwordHash(password: Secret) (value: Text) {
+  hashed = dever.system.cryptoPasswordHash(password)
+  value = hashValue(hashed)
+}
+
+flow passwordVerify(password: Secret, hash: Text) (value: Bool) {
+  verified = dever.system.cryptoPasswordVerify(password, hash)
+  value = verifyValue(verified)
+}
+
+sha256(bytes: Bytes) (value: Bytes) {
+  value = dever.system.cryptoSha256(bytes)
+}
+
+hmacSha256(key: Secret, bytes: Bytes) (value: Bytes) {
+  value = dever.system.cryptoHmacSha256(key, bytes)
+}
+
+constantTimeEq(left: Bytes, right: Bytes) (equal: Bool) {
+  equal = dever.system.cryptoConstantTimeEq(left, right)
+}

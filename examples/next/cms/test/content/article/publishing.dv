@@ -1,0 +1,21 @@
+flow publishing() ()
+| step      | kind | do |
+| created   | flow | app.create(" 第一篇 ", "原始正文") |
+| -         | calc | assertEq(created.title, "第一篇") |
+| -         | calc | assertEq(created.status, data.Status.Draft) |
+| drafts    | flow | app.browse(1) |
+| -         | calc | assertEq(drafts.total, 0) |
+| -         | flow | app.edit(created.id, "修改后的标题", "修改后的正文") |
+| -         | flow | app.publish(created.id) |
+| published | flow | app.detail(created.id) |
+| -         | calc | assertEq(published.status, data.Status.Published) |
+| -         | calc | assertEq(published.title, "修改后的标题") |
+| -         | calc | assert(published.published_at != null) |
+| visible   | flow | app.browse(1) |
+| -         | calc | assertEq(visible.total, 1) |
+| -         | flow | app.unpublish(created.id) |
+| hidden    | flow | app.browse(1) |
+| -         | calc | assertEq(hidden.total, 0) |
+| -         | flow | app.remove(created.id) |
+| remaining | flow | app.list(1) |
+| -         | calc | assertEq(remaining.total, 0) |

@@ -1,0 +1,11 @@
+rule respond(finished: Bool, turn: Turn, messages: List<Message>, rounds: Int) (state: State)
+finished {
+  true => State { messages = messages, answer = turn.content, rounds = rounds }
+  false => State { messages = app.executeTools(turn.calls, messages), answer = null, rounds = rounds }
+}
+
+rule calculate(name: ToolName, args: Arguments) (value: Int)
+name {
+  Add => args.a + args.b
+  Multiply => args.a * args.b
+}

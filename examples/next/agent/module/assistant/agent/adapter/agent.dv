@@ -1,0 +1,9 @@
+setting {
+  endpoint: Text
+  model: Text
+  timeout_ms: Int >= 1 and <= 3600000
+}
+
+external npm "javascript/chat.mjs" {
+  allow network
+}
